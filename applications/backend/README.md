@@ -60,6 +60,12 @@ pnpm --filter @gchat/backend admin:create --display-name "Администрат
 
 Интеграционные тесты Auth включаются только при одновременном задании `AUTH_INTEGRATION_DATABASE_URL` и `AUTH_INTEGRATION_REDIS_URL`. PostgreSQL-пользователю нужны права создавать и удалять тестовую БД. Тест создаёт отдельную случайную БД, применяет миграции и удаляет её после проверки; Redis использует отдельный случайный префикс и удаляет только свои ключи. Используйте выделенные тестовые зависимости.
 
+## Файловое хранилище
+
+[StorageModule](../../docs/backend/modules/storage.md) реализует приватное S3-хранилище с серверным шифрованием, регистрацией пространств, лимитами на фичу/вызов и очисткой временных файлов. По умолчанию Storage выключен; существующий backend запускается без AWS credentials. Параметры включения перечислены в контракте и `.env.example`. Перед включением примените миграции и настройте отдельный keyring, credentials и namespace. Регистрация в приложении сама по себе не добавляет вложения в диалоги или HTTP API аватаров.
+
+Интеграционный тест Storage включается через `STORAGE_INTEGRATION_DATABASE_URL`: используется отдельная случайная PostgreSQL-база и подменённый S3, рабочие бакеты не затрагиваются. Тестовому PostgreSQL-пользователю нужны права создавать и удалять БД. Запуск: `pnpm --filter @gchat/backend test --watchman=false --runTestsByPath test/storage.integration.spec.ts`. Реальная доступность AWS проверяется отдельно по контракту.
+
 ## DirectCalls, WSS и APNs
 
 Backend содержит Devices, DirectCalls, Signaling и Push. Для браузерного клиента также реализованы `GET /groups`, `GET /groups/:group_id/members` и `POST /auth/ws-ticket`. Точный браузерный origin включается в `SIGNALING_BROWSER_ORIGINS`; пустой список запрещает выдачу/погашение билетов. [Запуск веб-клиента и изолированного стенда](../web/README.md). Перед запуском примените миграции и заполните параметры TURN и APNs из `.env.example`. TURN должен быть отдельным coturn GChat с совпадающим shared secret; backend выдаёт временные credentials, аудио не обрабатывает. Приватный ключ APNs храните вне репозитория. Без обязательной конфигурации backend не запускается. TLS для `/ws` завершает reverse proxy; локальный сервер принимает WS по HTTP-порту приложения.

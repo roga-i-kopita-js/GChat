@@ -12,6 +12,7 @@ import { LoggerModule } from './logger/logger.module.js';
 import { PushModule } from './push/push.module.js';
 import { RedisModule } from './redis/redis.module.js';
 import { SignalingModule } from './signaling/signaling.module.js';
+import { StorageModule } from './storage/storage.module.js';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { SignalingModule } from './signaling/signaling.module.js';
     LoggerModule.forRoot(),
     ErrorModule,
     RedisModule.forRoot(),
+    StorageModule.forRoot(),
     HealthcheckModule,
     ScheduleModule.forRoot(),
     AuthModule,
