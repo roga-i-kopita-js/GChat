@@ -21,6 +21,7 @@
 !applications/web/src/**
 !applications/web/pwa/
 !applications/web/pwa/plugin.ts
+!applications/web/pwa/native-launch-config.ts
 !applications/web/pwa/worker.js
 !applications/web/public/
 !applications/web/public/**

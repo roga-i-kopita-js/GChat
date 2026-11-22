@@ -13,6 +13,7 @@ import { BootstrapProvider } from '../shared/dialogs/BootstrapProvider';
 import { retainFrontendUpdate } from '../shared/frontend-update-lease';
 import { NavigationProtectionRoot } from '../shared/navigation-protection';
 import { WinterWeather } from '../shared/ui';
+import { NativeLoginLaunchAction } from './layout/NativeLaunchAction';
 import type { ApplicationLoaderData } from './loaders';
 import { PwaUpdate } from './PwaUpdate';
 
@@ -144,6 +145,7 @@ export function App(): JSX.Element {
             <div data-gchat-surface>
               <WinterWeather />
               <PwaUpdate />
+              <NativeLoginLaunchAction />
 
               <Outlet />
               <IncomingCall />

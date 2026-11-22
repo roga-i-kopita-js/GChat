@@ -5,11 +5,14 @@ import { fileURLToPath } from 'node:url';
 
 import type { HtmlTagDescriptor, Plugin } from 'vite';
 
+import { nativeLaunchConfig } from './native-launch-config.js';
+
 const directory = dirname(fileURLToPath(import.meta.url));
 
 /** Emit one immutable application shell per build, including both supported URL layouts. */
 export function pwaPlugin(server: boolean): Plugin {
-  const nativeLaunchSpike = process.env.VITE_GCHAT_IOS_LAUNCH_SPIKE === 'true';
+  const config = nativeLaunchConfig(process.env);
+  const { nativeLaunch, nativeLaunchSpike } = config;
   const base = server ? '/apps/' : '/';
   const startPath = server ? '/apps/client' : '';
   const tokens = readFileSync(resolve(directory, '../src/shared/ui/tokens.css'), 'utf8');
@@ -36,6 +39,13 @@ export function pwaPlugin(server: boolean): Plugin {
   return {
     name: 'gchat-pwa',
     enforce: 'post',
+    config(): { define: Record<string, string> } {
+      return {
+        define: {
+          'import.meta.env.VITE_GCHAT_NATIVE_LAUNCH': JSON.stringify(String(nativeLaunch)),
+        },
+      };
+    },
     transformIndexHtml(): HtmlTagDescriptor[] {
       return ['theme-color', 'msapplication-TileColor'].map((name) => ({
         tag: 'meta',
@@ -69,6 +79,7 @@ export function pwaPlugin(server: boolean): Plugin {
         .update(JSON.stringify(bundle))
         .update(worker)
         .update(manifestSource)
+        .update(String(nativeLaunch))
         .update(String(nativeLaunchSpike));
 
       for (const name of readdirSync(resolve(directory, '../public/icons'))) {

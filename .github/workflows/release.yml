@@ -22,6 +22,10 @@ on:
         description: 'Fast: skip checks'
         type: boolean
         default: false
+      native_launch:
+        description: 'Offer native app link on iOS'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -42,6 +46,7 @@ jobs:
       BUMP: ${{ inputs.bump }}
       PLATFORM: ${{ inputs.platform }}
       GH_TOKEN: ${{ github.token }}
+      VITE_GCHAT_NATIVE_LAUNCH: ${{ inputs.native_launch && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
       - name: Calculate next version and fix source identity
@@ -98,6 +103,7 @@ jobs:
         run: |
           docker buildx build --load --platform "$PLATFORM" \
             --build-arg "NODE_VERSION=$(cat .nvmrc)" \
+            --build-arg "VITE_GCHAT_NATIVE_LAUNCH=$VITE_GCHAT_NATIVE_LAUNCH" \
             -f deployment/gchat/Dockerfile -t "$IMAGE" .
       - name: Verify packaged PWA, API and Web Push registration over HTTPS
         if: ${{ !inputs.fast }}

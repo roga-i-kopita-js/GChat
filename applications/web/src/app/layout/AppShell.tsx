@@ -10,6 +10,7 @@ import { DiagnosticsTrigger } from './DiagnosticsTrigger';
 import { LayoutOverlays } from './LayoutOverlays';
 import { useLayout } from './LayoutProvider';
 import { LayoutViewport } from './LayoutViewport';
+import { NativeLaunchAction } from './NativeLaunchAction';
 import { RouteTransition } from './RouteTransition';
 
 export function AppShell(): JSX.Element {
@@ -25,6 +26,7 @@ export function AppShell(): JSX.Element {
     >
       <RoutePending />
       <CallReturnBanner />
+      <NativeLaunchAction />
       <LayoutViewport>
         <PageContent
           contained={contained}

@@ -879,7 +879,8 @@ test('Shift+Enter sends and saves edits at desktop and narrow widths without IME
 
     expect(sentMessage).toMatchObject({ content: { kind: 'text', text } });
     expect(requests.send).toBe(sentBefore + 1);
-    await expect(input).toBeEnabled();
+    // The composer is read-only until the send is applied; enabled alone is insufficient.
+    await expect(input).toBeEditable();
     await input.press('ArrowUp');
     const editor = page.getByLabel('Текст сообщения', { exact: true });
 

@@ -15,6 +15,12 @@ final class MainViewController: CAPBridgeViewController, WKNavigationDelegate, W
     private var plugin: GChatPlugin?
     private var retryView: UIView?
     private var themeObservation: NSKeyValueObservation?
+    private var pendingLaunchLink: NativeLaunchLink?
+
+    func openNativeLink(_ link: NativeLaunchLink) {
+        if let plugin { plugin.openNativeLink(link) }
+        else { pendingLaunchLink = link }
+    }
 
     init(server: ServerOrigin, sessions: SessionManager, transport: SharedWebSocket, calls: NativeCallsCoordinator) {
         self.server = server
@@ -69,6 +75,10 @@ final class MainViewController: CAPBridgeViewController, WKNavigationDelegate, W
         let plugin = GChatPlugin(server: server, sessions: sessions, transport: transport, calls: calls)
         self.plugin = plugin
         bridge.registerPluginInstance(plugin)
+        if let link = pendingLaunchLink {
+            pendingLaunchLink = nil
+            plugin.openNativeLink(link)
+        }
         callsChanged()
     }
 

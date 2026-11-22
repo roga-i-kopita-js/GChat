@@ -49,7 +49,11 @@ for (const server of [false, true]) {
     context,
     page,
     request,
+    browserName,
   }, info): Promise<void> => {
+    // macOS WebKit follows system keyboard preferences; Option+Tab includes buttons.
+    const tab = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
+
     await request.get('/__revision?value=one');
     const base = server ? '/apps/' : '/';
     const route = server ? '/apps/client/login' : '/login';
@@ -234,8 +238,8 @@ for (const server of [false, true]) {
 
         expect(Math.abs((boundsX ?? 0) - (viewport.width - 300) / 2)).toBeLessThan(1);
         await dialog.getByRole('button', { name: 'Позже' }).focus();
-        await page.keyboard.press('Tab');
-        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press(tab);
+        await page.keyboard.press('Shift+' + tab);
         await page.screenshot({ path: info.outputPath(`update-${viewport.width}-focus.png`) });
         await dialog.getByText('Доступна новая версия. Обновить приложение сейчас?').click();
         await page.screenshot({ path: info.outputPath(`update-${viewport.width}.png`) });
@@ -285,14 +289,16 @@ for (const server of [false, true]) {
 
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
-    await page.getByRole('button', { name: 'Обновить', exact: true }).click();
+    // Exercise keyboard activation: Safari mouse clicks do not focus buttons.
+    await page.getByRole('button', { name: 'Обновить', exact: true }).focus();
+    await page.keyboard.press('Enter');
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Позже' })).toBeFocused();
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(tab);
     await expect(dialog.getByRole('button', { name: 'Обновить', exact: true })).toBeFocused();
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(tab);
     await expect(dialog.getByRole('button', { name: 'Позже' })).toBeFocused();
-    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Shift+' + tab);
     await expect(dialog.getByRole('button', { name: 'Обновить', exact: true })).toBeFocused();
     await dialog.getByRole('button', { name: 'Позже' }).click();
     await expect(page.getByRole('button', { name: 'Обновить', exact: true })).toBeFocused();

@@ -13,6 +13,7 @@ RUN pnpm --filter @gchat/backend build \
     && cp -r applications/backend/drizzle /out/drizzle
 
 FROM dependencies AS web-build
+ARG VITE_GCHAT_NATIVE_LAUNCH=false
 RUN pnpm --filter @gchat/web build:server \
     && test -s applications/web/dist/index.html \
     && test -d applications/web/dist/static \

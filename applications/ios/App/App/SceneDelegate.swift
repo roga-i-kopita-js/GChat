@@ -16,16 +16,20 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = ShellViewController()
         self.window = window
         window.makeKeyAndVisible()
-        #if DEBUG
         for context in connectionOptions.urlContexts {
-            showLaunchSpikeReceipt(context.url, cold: true)
+            openNativeLink(context.url, cold: true)
         }
-        #endif
     }
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        for context in contexts { openNativeLink(context.url, cold: false) }
+    }
+
+    private func openNativeLink(_ url: URL, cold: Bool) {
+        guard let link = try? NativeLaunchLink(url) else { return }
+        (window?.rootViewController as? ShellViewController)?.openNativeLink(link)
         #if DEBUG
-        for context in contexts { showLaunchSpikeReceipt(context.url, cold: false) }
+        if link.to == nil { showLaunchSpikeReceipt(url, cold: cold) }
         #endif
     }
 
@@ -61,6 +65,25 @@ final class ShellViewController: UIViewController {
     private let serverKey = "gchat.server.v1"
     private var transport: SharedWebSocket?
     private var calls: NativeCallsCoordinator?
+    private var pendingLaunchLink: NativeLaunchLink?
+
+    func openNativeLink(_ link: NativeLaunchLink) {
+        loadViewIfNeeded()
+        guard link.to != nil else { return }
+        if let main = child as? MainViewController {
+            guard link.server == main.server else { showLaunchServerMismatch(); return }
+            main.openNativeLink(link)
+        } else {
+            pendingLaunchLink = link
+        }
+    }
+
+    private func showLaunchServerMismatch() {
+        guard presentedViewController == nil else { return }
+        let alert = UIAlertController(title: "Другой сервер", message: "В приложении выбран другой сервер. Продолжите в PWA или выберите нужный сервер в приложении.", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Понятно", style: .default))
+        present(alert, animated: true)
+    }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .darkContent }
 
@@ -137,10 +160,16 @@ final class ShellViewController: UIViewController {
         }
         main.onChangeServer = { [weak self] in
             guard let self else { return }
+            self.pendingLaunchLink = nil
             UserDefaults.standard.removeObject(forKey: self.serverKey)
             self.selectServer()
         }
         show(main)
+        if let link = pendingLaunchLink {
+            pendingLaunchLink = nil
+            if link.server == server { main.openNativeLink(link) }
+            else { showLaunchServerMismatch() }
+        }
     }
 
     private func selectServer() {

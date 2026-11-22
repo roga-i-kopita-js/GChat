@@ -53,6 +53,19 @@ import GChatCore
     private lazy var http = NativeHTTPBridge(server: server)
     private var httpAuthenticated = false
     private var pendingNavigationRoute: String?
+    private var navigationDispatch = 0
+    private let launchIntent = NativeLaunchIntent()
+
+    func openNativeLink(_ link: NativeLaunchLink) {
+        guard link.server == server else { return }
+        launchIntent.receive(link)
+        applyLaunchIntent()
+    }
+
+    private func applyLaunchIntent() {
+        guard let cycle, httpAuthenticated, navigation.isReady else { return }
+        enqueueNavigation(nil, cycle: cycle)
+    }
     private lazy var navigation: NativeNavigation = {
         let value = NativeNavigation(server: server)
         value.onCommand = { [weak self] command in self?.notifyListeners("navigationCommand", data: command) }
@@ -142,7 +155,7 @@ import GChatCore
         #endif
     }
 
-    func invalidateCycle() { pendingNavigationRoute = nil; navigation.reset(); httpAuthenticated = false; http.reset(); resetMedia(); device.reset(); cycle = nil; transport.attach(cycle: nil) }
+    func invalidateCycle() { navigationDispatch += 1; pendingNavigationRoute = nil; navigation.reset(); httpAuthenticated = false; http.reset(); resetMedia(); device.reset(); cycle = nil; transport.attach(cycle: nil) }
 
     // Capacitor invokes Objective-C selectors on its background bridge queue.
     @objc nonisolated func getCapabilities(_ call: CAPPluginCall) {
@@ -177,10 +190,9 @@ import GChatCore
         // Keep React Router's current page across foreground resynchronization.
         if let url = webView?.url, server.allowsDocument(url) {
             let path = String(url.path.dropFirst("/apps/client".count))
-            if path == "/settings" || path == "/settings/general" || ["microphone", "audio", "push", "camera", "geolocation", "files"].contains(where: { path == "/settings/general/" + $0 }) || path == "/calls" || path == "/dialogs" || (path.hasPrefix("/dialogs/") && UUID(uuidString: String(path.dropFirst("/dialogs/".count))) != nil) || path == "/admin" || path == "/admin/users" ||
-                (path.hasPrefix("/admin/users/") && UUID(uuidString: String(path.dropFirst("/admin/users/".count))) != nil) {
-                lastRoute = path
-                ChatNotifications.shared.openDialog = path.hasPrefix("/dialogs/") ? String(path.dropFirst("/dialogs/".count)) : nil
+            if let target = try? NativeNavigationTarget(path + (url.query.map { "?" + $0 } ?? ""), server: server, allowLogin: false) {
+                lastRoute = target.value
+                ChatNotifications.shared.openDialog = target.path.hasPrefix("/dialogs/") ? String(target.path.dropFirst("/dialogs/".count)) : nil
             }
         }
         Task { @MainActor in
@@ -210,9 +222,11 @@ import GChatCore
         guard let cycle, let value = call.getString("serverUrl"),
               (try? ServerOrigin(value)) == server,
               let login = call.getString("login"), let password = call.getString("password") else {
+            traceHarness("login rejected VALIDATION_ERROR")
             reject(call, NativeError.validation)
             return
         }
+        traceHarness("login started")
         navigation.cancelPending()
         httpAuthenticated = false
         http.reset()
@@ -225,8 +239,12 @@ import GChatCore
                 guard self.cycle == cycle, authRevision == revision else { reject(call, NativeError.unavailable); return }
                 lastRoute = "/calls"
                 sendState(session, cycle: cycle)
+                traceHarness("login completed")
                 call.resolve()
-            } catch { reject(call, error) }
+            } catch {
+                traceHarness("login failed " + ((error as? NativeError)?.rawValue ?? "AUTH_FAILURE"))
+                reject(call, error)
+            }
         }
     }
 
@@ -247,12 +265,14 @@ import GChatCore
                 try? await calls.prepareLogout()
                 try await sessions.logout()
                 if self.cycle == cycle, authRevision == revision {
+                    launchIntent.cancel()
                     sendLoggedOut(cycle)
                     sendState(nil, cycle: cycle)
                 }
                 call.resolve()
             } catch {
                 if self.cycle == cycle, authRevision == revision, case NativeError.invalidSession = error {
+                    launchIntent.cancel()
                     sendLoggedOut(cycle)
                     sendState(nil, cycle: cycle)
                 }
@@ -308,6 +328,7 @@ import GChatCore
                 }
                 #endif
                 if let initialRoute, let cycle = self.cycle { self.enqueueNavigation(initialRoute, cycle: cycle) }
+                else { self.applyLaunchIntent() }
             } catch { call.reject("Navigation not ready", (error as? DeviceCommandError)?.code ?? "INTEGRATION_ERROR") }
         }
     }
@@ -604,12 +625,13 @@ import GChatCore
         }
         if let id = session?.sessionID { transport.start(sessionID: id) }
         else { transport.stop() }
+        let desired = try? launchIntent.delivery(server: server, authenticated: session != nil, ready: true)
+        let target = session == nil ? server.loginRoute : desired?.to ?? lastRoute
         var route: [String: Any] = [
-            "cycleId": cycle, "path": session == nil ? server.loginRoute : lastRoute, "replace": true
+            "cycleId": cycle, "path": target, "replace": true
         ]
         if let session { route["accessToken"] = session.tokens.access_token }
         notifyListeners("route", data: route)
-        let target = session == nil ? server.loginRoute : lastRoute
         if navigation.isReady { enqueueNavigation(target, cycle: cycle) }
         else { pendingNavigationRoute = target }
         notifyListeners("callSnapshot", data: [
@@ -625,11 +647,22 @@ import GChatCore
         notifyListeners("callRuntimeChanged", data: ["cycleId": cycle, "status": calls.runtime])
     }
 
-    private func enqueueNavigation(_ target: String, cycle: String) {
+    private func enqueueNavigation(_ fallback: String?, cycle: String) {
+        navigationDispatch += 1
+        let dispatch = navigationDispatch
         let navigation = self.navigation
         Task { @MainActor [weak self] in
-            guard self?.cycle == cycle else { return }
-            _ = try? await navigation.navigate(to: target, replace: true)
+            guard let self, self.cycle == cycle, self.navigationDispatch == dispatch else { return }
+            let delivery = try? self.launchIntent.delivery(server: self.server, authenticated: self.httpAuthenticated, ready: navigation.isReady)
+            guard let target = delivery?.to ?? fallback else { return }
+            guard let result = try? await navigation.navigate(to: target, replace: true), self.cycle == cycle else { return }
+            if result["outcome"] as? String != "superseded", let delivery { self.launchIntent.complete(delivery) }
+            guard self.navigationDispatch == dispatch else { return }
+            if let location = result["location"] as? [String: Any], let path = location["pathname"] as? String,
+               let search = location["search"] as? String,
+               let actual = try? NativeNavigationTarget(path + search, server: self.server, allowLogin: false) {
+                self.lastRoute = actual.value
+            }
         }
     }
 

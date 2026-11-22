@@ -85,6 +85,20 @@ export class NavigationProtections {
 
 const Context = createContext<NavigationProtections | null>(null);
 
+/** External links may leave only after the current form/draft permits it. */
+export function useExternalNavigationProtection(): {
+  dirty(): boolean;
+  prepare(): Promise<boolean>;
+} {
+  const registry = useContext(Context);
+
+  return {
+    dirty: (): boolean => registry === null || registry.dirty(),
+    prepare: async (): Promise<boolean> =>
+      registry !== null && (await registry.prepare()) === 'ready',
+  };
+}
+
 export function useNavigationProtection(protection: NavigationProtection): boolean {
   const [held, setHeld] = useState(false);
   const update = useSyncExternalStore(subscribeUpdate, updateSnapshot);
