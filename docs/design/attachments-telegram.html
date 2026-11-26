@@ -1,0 +1,1132 @@
+<div
+  class="viz-carousel viz-dotted-background"
+  id="gchat-attachment-design"
+  aria-label="Вложения GChat"
+  data-previous-label="Предыдущий вариант"
+  data-next-label="Следующий вариант"
+>
+  <section data-variant="Альбом" aria-label="Вложения альбомом">
+    <div class="gca-stage">
+      <div class="gca-app" data-layout="album" aria-label="Диалог — альбом"></div>
+    </div>
+  </section>
+  <section data-variant="По порядку" aria-label="Вложения отдельными строками" hidden>
+    <div class="gca-stage">
+      <div class="gca-app" data-layout="rows" aria-label="Диалог — по порядку"></div>
+    </div>
+  </section>
+</div>
+<style>
+  #gchat-attachment-design {
+    --ga-accent: #2477ad;
+    --ga-ink: #263e4e;
+    --ga-secondary: #617785;
+    --ga-surface: #f4f9fc;
+    --ga-tint: #e0eff8;
+    --ga-line: #d8e5ee;
+    --ga-bubble: #edf6fc;
+    --ga-white: #fff;
+    --ga-danger: #bf3643;
+    color-scheme: light;
+  }
+  #gchat-attachment-design .gca-stage {
+    min-height: 790px;
+    padding: 20px 10px 30px;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    box-sizing: border-box;
+  }
+  #gchat-attachment-design .gca-app {
+    position: relative;
+    width: 100%;
+    max-width: 390px;
+    overflow: hidden;
+    border: 1px solid var(--ga-line);
+    border-radius: 24px;
+    color: var(--ga-ink);
+    background:
+      radial-gradient(ellipse at 100% 0, #dbeae1, transparent 65%),
+      linear-gradient(120deg, #d7e6f2, #edf2f5);
+    font:
+      400 15px/1.4 -apple-system,
+      BlinkMacSystemFont,
+      'Segoe UI',
+      sans-serif;
+    box-shadow: 0 12px 40px #24364a12;
+  }
+  #gchat-attachment-design .gca-app * {
+    box-sizing: border-box;
+  }
+  #gchat-attachment-design .gca-app button,
+  #gchat-attachment-design .gca-app input {
+    font: inherit;
+  }
+  #gchat-attachment-design .gca-app button {
+    color: inherit;
+    border: 0;
+  }
+  #gchat-attachment-design .gca-app button:focus-visible {
+    outline: 2px solid var(--ga-accent);
+    outline-offset: 2px;
+  }
+  #gchat-attachment-design .gca-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 12px 10px;
+  }
+  #gchat-attachment-design .gca-back {
+    display: flex;
+    color: var(--ga-accent);
+  }
+  #gchat-attachment-design .gca-avatar {
+    width: 40px;
+    height: 40px;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(145deg, #e6f2fa, #cee1ef);
+    color: #416780;
+    border-radius: 50%;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  #gchat-attachment-design .gca-person {
+    flex: 1;
+    min-width: 0;
+  }
+  #gchat-attachment-design .gca-person strong {
+    display: block;
+    font-weight: 600;
+  }
+  #gchat-attachment-design .gca-small {
+    font-size: 12px;
+    color: var(--ga-secondary);
+  }
+  #gchat-attachment-design .gca-call {
+    color: var(--ga-accent);
+    padding: 10px;
+    display: flex;
+  }
+  #gchat-attachment-design .gca-day {
+    text-align: center;
+    margin: 5px 0 14px;
+  }
+  #gchat-attachment-design .gca-day span {
+    padding: 4px 10px;
+    border-radius: 14px;
+    background: #cbdfe8;
+    color: #446474;
+    font-size: 11px;
+    font-weight: 500;
+  }
+  #gchat-attachment-design .gca-history {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 0 12px 16px;
+  }
+  #gchat-attachment-design .gca-bubble {
+    align-self: flex-end;
+    width: calc(100% - 22px);
+    background: var(--ga-bubble);
+    border-radius: 17px 17px 5px 17px;
+    padding: 4px;
+    overflow: hidden;
+  }
+  #gchat-attachment-design .gca-forward {
+    padding: 6px 8px 8px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ga-accent);
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  #gchat-attachment-design .gca-forward svg {
+    width: 14px;
+    height: 14px;
+  }
+  #gchat-attachment-design .gca-media {
+    height: 210px;
+    display: grid;
+    grid-template-columns: 1.2fr 1fr;
+    grid-template-rows: 1fr 1fr;
+    gap: 3px;
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  #gchat-attachment-design .gca-tile {
+    position: relative;
+    min-width: 0;
+    overflow: hidden;
+    display: block;
+    padding: 0;
+    text-align: left;
+    background: #abc6cf;
+  }
+  #gchat-attachment-design .gca-tile:first-child {
+    grid-row: span 2;
+  }
+  #gchat-attachment-design .gca-scene {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(#adcbd6 0%, #d3e7e7 58%, #80a8b9 59%, #adcbd6 100%);
+  }
+  #gchat-attachment-design .gca-scene::before {
+    content: '';
+    position: absolute;
+    width: 125%;
+    height: 67%;
+    bottom: 12%;
+    left: -12%;
+    background: linear-gradient(145deg, #eef6f7 18%, #9eb6c5 55%, #6f92a6 56%);
+    clip-path: polygon(0 95%, 17% 67%, 36% 12%, 56% 56%, 72% 29%, 100% 85%, 100% 100%, 0 100%);
+  }
+  #gchat-attachment-design .gca-scene::after {
+    content: '';
+    position: absolute;
+    bottom: -22%;
+    left: -20%;
+    width: 150%;
+    height: 45%;
+    background: #668a9c;
+    transform: rotate(-10deg);
+  }
+  #gchat-attachment-design .gca-scene.sunset {
+    background: linear-gradient(#c6c8d5, #ead6c7 56%, #8fabb7 57%, #b2cbd0);
+  }
+  #gchat-attachment-design .gca-scene.sunset::before {
+    background: linear-gradient(145deg, #f0e8e3, #b9b0ba 55%, #8d9ba9 56%);
+  }
+  #gchat-attachment-design .gca-scene.forest {
+    background: linear-gradient(#bad4da, #e2eceb 52%, #8aa8ad 53%, #6f919d);
+  }
+  #gchat-attachment-design .gca-scene.forest::before {
+    background: linear-gradient(150deg, #c3d9d8, #799e9e);
+    clip-path: polygon(
+      0 90%,
+      10% 55%,
+      18% 70%,
+      29% 23%,
+      37% 70%,
+      48% 38%,
+      62% 78%,
+      75% 34%,
+      88% 78%,
+      100% 57%,
+      100% 100%,
+      0 100%
+    );
+  }
+  #gchat-attachment-design .gca-chip {
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+    background: #203b4bc9;
+    color: var(--ga-white);
+    border-radius: 10px;
+    padding: 2px 6px;
+    font-size: 11px;
+  }
+  #gchat-attachment-design .gca-play-center {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    color: var(--ga-white);
+    background: #294b62b8;
+    border-radius: 50%;
+  }
+  #gchat-attachment-design .gca-pending {
+    position: absolute;
+    inset: 0;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 8px;
+    gap: 5px;
+    color: var(--ga-secondary);
+    background: var(--ga-tint);
+    font-size: 12px;
+  }
+  #gchat-attachment-design .gca-pending svg {
+    width: 22px;
+    height: 22px;
+  }
+  #gchat-attachment-design .gca-media-rows {
+    height: 210px;
+    display: grid;
+    grid-template-columns: 1fr;
+    grid-template-rows: repeat(3, 1fr);
+    gap: 0;
+    border-radius: 0;
+  }
+  #gchat-attachment-design .gca-row-media {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 8px;
+    text-align: left;
+    background: transparent;
+  }
+  #gchat-attachment-design .gca-thumb {
+    width: 54px;
+    height: 54px;
+    overflow: hidden;
+    flex: none;
+    border-radius: 9px;
+    position: relative;
+  }
+  #gchat-attachment-design .gca-thumb .gca-play-center {
+    width: 34px;
+    height: 34px;
+  }
+  #gchat-attachment-design .gca-thumb .gca-play-center svg {
+    width: 16px;
+    height: 16px;
+  }
+  #gchat-attachment-design .gca-row-title {
+    display: block;
+    font-size: 14px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #gchat-attachment-design .gca-row-copy {
+    min-width: 0;
+    flex: 1;
+  }
+  #gchat-attachment-design .gca-caption {
+    padding: 9px 9px 5px;
+  }
+  #gchat-attachment-design .gca-file-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 9px;
+    min-width: 0;
+  }
+  #gchat-attachment-design .gca-round {
+    width: 44px;
+    height: 44px;
+    flex: none;
+    border-radius: 50%;
+    background: var(--ga-accent);
+    color: var(--ga-white) !important;
+    display: grid;
+    place-items: center;
+    padding: 0;
+  }
+  #gchat-attachment-design .gca-doc-icon {
+    background: #d9e9f2;
+    color: var(--ga-accent);
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    border-radius: 12px;
+    flex: none;
+  }
+  #gchat-attachment-design .gca-download {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    color: var(--ga-accent) !important;
+    background: transparent;
+  }
+  #gchat-attachment-design .gca-download svg {
+    width: 20px;
+    height: 20px;
+  }
+  #gchat-attachment-design .gca-audio-range {
+    width: 100%;
+    height: 12px;
+    accent-color: var(--ga-accent);
+    margin: 4px 0 0;
+    display: block;
+  }
+  #gchat-attachment-design .gca-divider {
+    height: 1px;
+    margin: 0 10px 0 62px;
+    background: var(--ga-line);
+  }
+  #gchat-attachment-design .gca-time {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    justify-content: flex-end;
+    color: var(--ga-accent);
+    font-size: 11px;
+    padding: 3px 6px 3px;
+  }
+  #gchat-attachment-design .gca-time svg {
+    width: 15px;
+    height: 15px;
+  }
+  #gchat-attachment-design .gca-reply {
+    max-width: 85%;
+    align-self: flex-start;
+    background: var(--ga-surface);
+    border-radius: 17px 17px 17px 5px;
+    padding: 9px 12px 5px;
+  }
+  #gchat-attachment-design .gca-reply .gca-time {
+    color: var(--ga-secondary);
+    padding-right: 0;
+  }
+  #gchat-attachment-design .gca-composer {
+    padding: 9px 10px 12px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    background: #e7f0f7;
+  }
+  #gchat-attachment-design .gca-tool {
+    background: transparent;
+    width: 44px;
+    height: 44px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    color: var(--ga-secondary) !important;
+  }
+  #gchat-attachment-design .gca-tool[data-attach] {
+    background: var(--ga-tint);
+    color: var(--ga-accent) !important;
+    border-radius: 50%;
+  }
+  #gchat-attachment-design .gca-input {
+    min-width: 0;
+    flex: 1;
+    border: 0;
+    border-radius: 22px;
+    height: 44px;
+    padding: 0 14px;
+    background: var(--ga-surface);
+    color: var(--ga-ink);
+    font-size: 16px !important;
+  }
+  #gchat-attachment-design .gca-input::placeholder {
+    color: var(--ga-secondary);
+    opacity: 1;
+  }
+  #gchat-attachment-design .gca-send {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    flex: none;
+    padding: 0;
+    background: var(--ga-accent);
+    color: var(--ga-white) !important;
+  }
+  #gchat-attachment-design .gca-send svg {
+    width: 20px;
+    height: 20px;
+  }
+  #gchat-attachment-design .gca-send:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  #gchat-attachment-design .gca-selection {
+    background: #e7f0f7;
+    padding: 10px 12px 2px;
+    border-top: 1px solid var(--ga-line);
+  }
+  #gchat-attachment-design .gca-selection[hidden] {
+    display: none;
+  }
+  #gchat-attachment-design .gca-selection-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px;
+    font-size: 12px;
+    margin-bottom: 6px;
+  }
+  #gchat-attachment-design .gca-selection-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  #gchat-attachment-design .gca-selected {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    padding: 4px 0;
+  }
+  #gchat-attachment-design .gca-selected-preview {
+    position: relative;
+    width: 46px;
+    height: 46px;
+    flex: none;
+    border-radius: 9px;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+    color: var(--ga-accent) !important;
+    background: var(--ga-tint);
+    padding: 0;
+  }
+  #gchat-attachment-design .gca-selected-preview img,
+  #gchat-attachment-design .gca-selected-preview video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  #gchat-attachment-design .gca-selected-name {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  #gchat-attachment-design .gca-selection-error {
+    font-size: 12px;
+    color: var(--ga-danger);
+    margin-top: 6px;
+  }
+  #gchat-attachment-design .gca-selection-error:empty {
+    display: none;
+  }
+  #gchat-attachment-design .gca-local-image {
+    width: 100%;
+    max-height: 340px;
+    display: block;
+    object-fit: contain;
+    background: var(--ga-tint);
+    border-radius: 12px;
+  }
+  #gchat-attachment-design .gca-local-video {
+    width: 100%;
+    max-height: 340px;
+    display: block;
+    background: var(--ga-tint);
+    border-radius: 12px;
+  }
+  #gchat-attachment-design .gca-local-audio {
+    display: block;
+    width: 100%;
+    margin-top: 5px;
+  }
+  #gchat-attachment-design .gca-view-media > .gca-local-image,
+  #gchat-attachment-design .gca-view-media > .gca-local-video {
+    max-height: none;
+    height: 100%;
+    position: absolute;
+    inset: 0;
+  }
+  #gchat-attachment-design .gca-view-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #gchat-attachment-design .gca-local-gallery {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px;
+    padding: 3px;
+  }
+  #gchat-attachment-design .gca-local-gallery:has(> :only-child) {
+    grid-template-columns: 1fr;
+  }
+  #gchat-attachment-design .gca-local-gallery > button {
+    position: relative;
+    padding: 0;
+    background: var(--ga-tint);
+    min-width: 0;
+    border-radius: 9px;
+    overflow: hidden;
+  }
+  #gchat-attachment-design .gca-local-gallery img,
+  #gchat-attachment-design .gca-local-gallery video {
+    display: block;
+    width: 100%;
+    height: 140px;
+    object-fit: cover;
+  }
+  #gchat-attachment-design .gca-progress-line {
+    display: none;
+    padding: 9px 12px;
+    background: var(--ga-surface);
+  }
+  #gchat-attachment-design .gca-progress-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    margin-bottom: 7px;
+  }
+  #gchat-attachment-design .gca-track {
+    height: 3px;
+    border-radius: 3px;
+    background: #d8e5ee;
+    overflow: hidden;
+  }
+  #gchat-attachment-design .gca-track span {
+    display: block;
+    width: 62%;
+    height: 100%;
+    background: var(--ga-accent);
+  }
+  #gchat-attachment-design .gca-viewer {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    background: #e7f0f7;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  #gchat-attachment-design .gca-viewer[hidden] {
+    display: none;
+  }
+  #gchat-attachment-design .gca-view-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  #gchat-attachment-design .gca-view-title {
+    flex: 1;
+    min-width: 0;
+    font-weight: 500;
+  }
+  #gchat-attachment-design .gca-view-media {
+    position: relative;
+    min-height: 230px;
+    flex: 1;
+    overflow: hidden;
+    border-radius: 14px;
+  }
+  #gchat-attachment-design .gca-view-footer {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 0;
+  }
+  #gchat-attachment-design .gca-view-footer[hidden] {
+    display: none;
+  }
+  #gchat-attachment-design .gca-view-footer input {
+    flex: 1;
+    min-width: 0;
+    accent-color: var(--ga-accent);
+  }
+  #gchat-attachment-design .gca-sheet {
+    position: absolute;
+    inset: auto 8px 8px;
+    z-index: 6;
+    background: var(--ga-surface);
+    border-radius: 20px;
+    padding: 8px;
+    box-shadow: 0 0 0 700px #34455a24;
+  }
+  #gchat-attachment-design .gca-sheet[hidden] {
+    display: none;
+  }
+  #gchat-attachment-design .gca-sheet-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-left: 8px;
+    font-weight: 500;
+  }
+  #gchat-attachment-design .gca-sheet-choice {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 52px;
+    padding: 8px;
+    background: transparent;
+    text-align: left;
+    color: var(--ga-accent) !important;
+    border-radius: 12px;
+  }
+  #gchat-attachment-design .gca-sheet-choice:hover {
+    background: var(--ga-tint);
+  }
+  #gchat-attachment-design .gca-sheet-limit {
+    padding: 8px;
+    color: var(--ga-secondary);
+    font-size: 12px;
+  }
+  #gchat-attachment-design .gca-live {
+    padding: 0 13px;
+    min-height: 0;
+    color: var(--ga-secondary);
+    font-size: 12px;
+  }
+  #gchat-attachment-design .gca-app[data-ready='false'] .gca-pending {
+    display: flex;
+  }
+  #gchat-attachment-design .gca-app[data-ready='false'] .gca-thumb .gca-pending span {
+    display: none;
+  }
+  #gchat-attachment-design .gca-app[data-ready='false'] .gca-play-center {
+    display: none;
+  }
+  #gchat-attachment-design .gca-app[data-ready='false'] .gca-media-rows .gca-media-meta {
+    font-size: 11px;
+  }
+  #gchat-attachment-design .gca-app[data-uploading='true'] .gca-progress-line {
+    display: block;
+  }
+  @media (max-width: 390px) {
+    #gchat-attachment-design .gca-stage {
+      padding: 12px 0 24px;
+      min-height: 790px;
+    }
+    #gchat-attachment-design .gca-history {
+      padding-left: 9px;
+      padding-right: 9px;
+    }
+    #gchat-attachment-design .gca-bubble {
+      width: calc(100% - 12px);
+    }
+    #gchat-attachment-design .gca-file-row {
+      gap: 7px;
+      padding-left: 7px;
+      padding-right: 4px;
+    }
+  }
+</style>
+<script>
+  (function () {
+    const root = document.getElementById('gchat-attachment-design');
+    const saved = window.openai && window.openai.widgetState;
+    const prior = saved && (saved.modelContent || saved);
+    const state = {
+      ready: prior && typeof prior.ready === 'boolean' ? prior.ready : true,
+      uploading: prior && typeof prior.uploading === 'boolean' ? prior.uploading : false,
+    };
+    const media = [
+      { name: 'Горы.avif', detail: 'AVIF · 4,6 МБ', scene: '', video: false },
+      { name: 'Закат.webp', detail: 'WebP · 7,2 МБ', scene: 'sunset', video: false },
+      { name: 'Прогулка.mp4', detail: '0:42 · 16,5 МБ', scene: 'forest', video: true },
+    ];
+    function icon(name) {
+      return '<i data-lucide="' + name + '" aria-hidden="true"></i>';
+    }
+    function scenery(item) {
+      return (
+        '<span class="gca-scene ' +
+        item.scene +
+        '"></span>' +
+        (item.video ? '<span class="gca-play-center">' + icon('play') + '</span>' : '') +
+        '<span class="gca-pending">' +
+        icon(item.video ? 'video' : 'image') +
+        '<span>Превью пока<br>не готово</span></span>'
+      );
+    }
+    const apps = Array.from(root.querySelectorAll('.gca-app'));
+    apps.forEach(function (app, appIndex) {
+      const asRows = app.dataset.layout === 'rows';
+      const gallery = media
+        .map(function (item, index) {
+          if (asRows) {
+            return (
+              '<button class="gca-row-media cursor-interaction" type="button" data-media="' +
+              index +
+              '" aria-label="Открыть ' +
+              item.name +
+              '"><span class="gca-thumb">' +
+              scenery(item) +
+              '</span><span class="gca-row-copy"><span class="gca-row-title">' +
+              item.name +
+              '</span><span class="gca-small gca-media-meta" data-detail="' +
+              item.detail +
+              '">' +
+              item.detail +
+              '</span></span></button>'
+            );
+          }
+          return (
+            '<button class="gca-tile cursor-interaction" type="button" data-media="' +
+            index +
+            '" aria-label="Открыть ' +
+            item.name +
+            '">' +
+            scenery(item) +
+            (item.video ? '<span class="gca-chip">0:42</span>' : '') +
+            '</button>'
+          );
+        })
+        .join('');
+      app.innerHTML =
+        '<div class="gca-header"><span class="gca-back">' +
+        icon('chevron-left') +
+        '</span><span class="gca-avatar">М</span><div class="gca-person"><strong>Мария</strong><span class="gca-small">Личный диалог</span></div><span class="gca-call">' +
+        icon('phone') +
+        '</span></div>' +
+        '<div class="gca-day"><span>Сегодня</span></div><div class="gca-history"><article class="gca-bubble" aria-label="Пересланное сообщение с вложениями"><div class="gca-forward">' +
+        icon('forward') +
+        'Переслано</div><div class="gca-media ' +
+        (asRows ? 'gca-media-rows' : '') +
+        '">' +
+        gallery +
+        '</div><div class="gca-caption">Всё к нашей поездке 🏔️</div>' +
+        '<div class="gca-file-row"><button class="gca-round cursor-interaction" data-audio type="button" aria-label="Воспроизвести Тихое утро.mp3">' +
+        icon('play') +
+        '</button><div class="gca-row-copy"><span class="gca-row-title">Тихое утро.mp3</span><span class="gca-small">MP3 · 3:18 · 4,8 МБ</span><input class="gca-audio-range" type="range" min="0" max="198" value="0" aria-label="Позиция аудио"></div></div><div class="gca-divider"></div>' +
+        '<div class="gca-file-row"><span class="gca-doc-icon">' +
+        icon('file-text') +
+        '</span><div class="gca-row-copy"><span class="gca-row-title">План поездки.pdf</span><span class="gca-small">PDF · 2,4 МБ</span></div><button class="gca-download cursor-interaction" type="button" data-file aria-label="Скачать План поездки.pdf">' +
+        icon('download') +
+        '</button></div><div class="gca-time">14:32 ' +
+        icon('check-check') +
+        '</div></article><article class="gca-reply">Спасибо, всё в одном месте!<div class="gca-time">14:33</div></article></div>' +
+        '<div class="gca-live" aria-live="polite"></div><div class="gca-progress-line"><div class="gca-progress-head"><span>Отправка файлов · 62%</span><span>22 / 35,5 МБ</span></div><div class="gca-track"><span></span></div></div>' +
+        '<div class="gca-selection" aria-label="Выбранные вложения" hidden><div class="gca-selection-head"><span data-selected-count></span><span data-selected-size></span></div><div class="gca-selection-list"></div><div class="gca-selection-error" role="alert"></div></div>' +
+        '<input type="file" data-media-input accept="image/jpeg,image/png,image/webp,image/avif,video/mp4,.jpg,.jpeg,.png,.webp,.avif,.mp4" multiple hidden aria-label="Выбрать фото и видео"><input type="file" data-files-input multiple hidden aria-label="Выбрать файлы">' +
+        '<div class="gca-composer"><button class="gca-tool cursor-interaction" type="button" data-attach aria-label="Прикрепить файлы">' +
+        icon('paperclip') +
+        '</button><input class="gca-input" type="text" placeholder="Сообщение" aria-label="Текст сообщения"><button class="gca-send cursor-interaction" data-send type="button" aria-label="Отправить сообщение">' +
+        icon('arrow-up') +
+        '</button></div>' +
+        '<div class="gca-viewer" role="dialog" aria-label="Просмотр вложения" hidden><div class="gca-view-head"><button class="gca-tool cursor-interaction" data-close type="button" aria-label="Закрыть просмотр">' +
+        icon('x') +
+        '</button><span class="gca-view-title"></span><span class="gca-small">1 из 3</span></div><div class="gca-view-media"></div><div class="gca-view-footer"><button class="gca-round cursor-interaction" data-video-play type="button" aria-label="Воспроизвести видео">' +
+        icon('play') +
+        '</button><input type="range" min="0" max="42" value="0" aria-label="Позиция видео"><span class="gca-small">0:00 / 0:42</span></div><span class="gca-small">Оригинал доступен для скачивания</span></div>' +
+        '<div class="gca-sheet" role="dialog" aria-label="Прикрепить файлы" hidden><div class="gca-sheet-title">Прикрепить<button class="gca-tool cursor-interaction" data-sheet-close type="button" aria-label="Закрыть выбор">' +
+        icon('x') +
+        '</button></div><button class="gca-sheet-choice cursor-interaction" type="button" data-choice="Фото и видео">' +
+        icon('images') +
+        'Фото и видео</button><button class="gca-sheet-choice cursor-interaction" type="button" data-choice="Файлы">' +
+        icon('file') +
+        'Файлы</button><div class="gca-sheet-limit">До 100 МБ вложений в одном сообщении</div></div>';
+      const viewer = app.querySelector('.gca-viewer');
+      let lastMedia = null;
+      let selected = [];
+      const localUrls = new Set();
+      const fileLimit = 100000000;
+      function formatSize(bytes) {
+        if (bytes < 1000) return String(bytes) + ' Б';
+        if (bytes < 1000000)
+          return (bytes / 1000).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' КБ';
+        return (bytes / 1000000).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' МБ';
+      }
+      function fileKind(file) {
+        if (
+          /^image\/(jpeg|png|webp|avif)$/.test(file.type) ||
+          /\.(jpe?g|png|webp|avif)$/i.test(file.name)
+        )
+          return 'image';
+        if (file.type === 'video/mp4' || /\.mp4$/i.test(file.name)) return 'video';
+        if (file.type === 'audio/mpeg' || /\.mp3$/i.test(file.name)) return 'audio';
+        return 'file';
+      }
+      function fileElement(entry, controls) {
+        if (entry.kind === 'file') {
+          const marker = document.createElement('span');
+          marker.innerHTML = icon('file-text');
+          return marker;
+        }
+        const element = document.createElement(entry.kind === 'image' ? 'img' : entry.kind);
+        element.src = entry.url;
+        if (entry.kind === 'image') element.alt = entry.file.name;
+        else {
+          element.controls = Boolean(controls);
+          element.preload = 'metadata';
+          element.playsInline = true;
+          element.muted = !controls;
+        }
+        return element;
+      }
+      function openLocal(entry, source) {
+        lastMedia = source;
+        viewer.dataset.video = 'false';
+        app.querySelector('.gca-view-title').textContent = entry.file.name;
+        app.querySelector('.gca-view-head > .gca-small').textContent = formatSize(entry.file.size);
+        const area = app.querySelector('.gca-view-media');
+        area.replaceChildren();
+        if (entry.kind === 'file') {
+          const name = document.createElement('p');
+          name.textContent = entry.file.name;
+          name.style.overflowWrap = 'anywhere';
+          area.append(name);
+        } else {
+          const element = fileElement(entry, true);
+          element.className = 'gca-local-' + entry.kind;
+          area.append(element);
+        }
+        app.querySelector('.gca-view-footer').hidden = true;
+        viewer.querySelector(':scope > .gca-small').textContent =
+          'Локальный просмотр · файл не загружен на сервер';
+        viewer.hidden = false;
+        app.querySelector('[data-close]').focus();
+      }
+      function renderSelection() {
+        const total = selected.reduce(function (sum, entry) {
+          return sum + entry.file.size;
+        }, 0);
+        const tray = app.querySelector('.gca-selection');
+        tray.hidden = selected.length === 0;
+        app.querySelector('[data-selected-count]').textContent =
+          'Выбрано файлов: ' + selected.length;
+        app.querySelector('[data-selected-size]').textContent = formatSize(total) + ' / 100 МБ';
+        app.querySelector('.gca-selection-error').textContent =
+          total > fileLimit ? 'Общий размер больше 100 МБ. Уберите лишние файлы.' : '';
+        app.querySelector('[data-send]').disabled = total > fileLimit;
+        const list = app.querySelector('.gca-selection-list');
+        list.replaceChildren();
+        selected.forEach(function (entry, index) {
+          const row = document.createElement('div');
+          row.className = 'gca-selected';
+          const preview = document.createElement('button');
+          preview.type = 'button';
+          preview.className = 'gca-selected-preview cursor-interaction';
+          preview.setAttribute('aria-label', 'Посмотреть ' + entry.file.name);
+          preview.append(fileElement(entry, false));
+          preview.addEventListener('click', function () {
+            openLocal(entry, preview);
+          });
+          const copy = document.createElement('div');
+          copy.className = 'gca-row-copy';
+          const name = document.createElement('span');
+          name.className = 'gca-selected-name';
+          name.textContent = entry.file.name;
+          const size = document.createElement('span');
+          size.className = 'gca-small';
+          size.textContent = formatSize(entry.file.size);
+          copy.append(name, size);
+          const remove = document.createElement('button');
+          remove.type = 'button';
+          remove.className = 'gca-tool cursor-interaction';
+          remove.setAttribute('aria-label', 'Убрать ' + entry.file.name);
+          remove.innerHTML = icon('x');
+          remove.addEventListener('click', function () {
+            selected.splice(index, 1);
+            URL.revokeObjectURL(entry.url);
+            localUrls.delete(entry.url);
+            renderSelection();
+            const remaining = list.querySelectorAll('.gca-tool');
+            if (remaining.length) remaining[Math.min(index, remaining.length - 1)].focus();
+            else app.querySelector('[data-attach]').focus();
+          });
+          row.append(preview, copy, remove);
+          list.append(row);
+        });
+        if (globalThis.lucide) lucide.createIcons();
+      }
+      app.querySelectorAll('input[type="file"]').forEach(function (input) {
+        input.addEventListener('change', function () {
+          const additions = Array.from(input.files || []);
+          additions.forEach(function (file) {
+            const kind = fileKind(file);
+            const url = kind === 'file' ? '' : URL.createObjectURL(file);
+            if (url) localUrls.add(url);
+            selected.push({ file: file, kind: kind, url: url });
+          });
+          input.value = '';
+          renderSelection();
+          if (additions.length)
+            app.querySelector('.gca-live').textContent = 'Файлы выбраны. Можно добавить подпись.';
+          app.querySelector('.gca-input').focus();
+        });
+      });
+      window.addEventListener('pagehide', function () {
+        localUrls.forEach(function (url) {
+          URL.revokeObjectURL(url);
+        });
+        localUrls.clear();
+      });
+      app.querySelectorAll('[data-media]').forEach(function (button) {
+        button.addEventListener('click', function () {
+          const index = Number(button.dataset.media);
+          const item = media[index];
+          lastMedia = button;
+          app.querySelector('.gca-view-title').textContent = item.name;
+          app.querySelector('.gca-view-head > .gca-small').textContent =
+            String(index + 1) + ' из 3';
+          app.querySelector('.gca-view-media').innerHTML = scenery(item);
+          viewer.querySelector(':scope > .gca-small').textContent =
+            'Оригинал доступен для скачивания';
+          viewer.dataset.video = String(item.video);
+          app.querySelector('.gca-view-footer').hidden = !item.video || !state.ready;
+          viewer.hidden = false;
+          app.querySelector('[data-close]').focus();
+          if (globalThis.lucide) lucide.createIcons();
+        });
+      });
+      function closeViewer() {
+        viewer.querySelectorAll('video,audio').forEach(function (element) {
+          element.pause();
+        });
+        viewer.hidden = true;
+        if (lastMedia) lastMedia.focus();
+      }
+      app.querySelector('[data-close]').addEventListener('click', closeViewer);
+      const sheet = app.querySelector('.gca-sheet');
+      app.querySelector('[data-attach]').addEventListener('click', function () {
+        sheet.hidden = false;
+        app.querySelector('[data-sheet-close]').focus();
+      });
+      function closeSheet() {
+        sheet.hidden = true;
+        app.querySelector('[data-attach]').focus();
+      }
+      app.querySelector('[data-sheet-close]').addEventListener('click', closeSheet);
+      app.querySelectorAll('[data-choice]').forEach(function (button) {
+        button.addEventListener('click', function () {
+          closeSheet();
+          const input = app.querySelector(
+            button.dataset.choice === 'Фото и видео' ? '[data-media-input]' : '[data-files-input]',
+          );
+          input.click();
+        });
+      });
+      if (appIndex === 0) sheet.hidden = false;
+      app.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') {
+          if (!viewer.hidden) closeViewer();
+          else if (!sheet.hidden) closeSheet();
+        }
+      });
+      function togglePlay(button) {
+        const active = button.getAttribute('aria-pressed') !== 'true';
+        button.setAttribute('aria-pressed', String(active));
+        button.setAttribute('aria-label', active ? 'Пауза' : 'Воспроизвести');
+        button.innerHTML = icon(active ? 'pause' : 'play');
+        if (globalThis.lucide) lucide.createIcons();
+      }
+      app.querySelector('[data-audio]').addEventListener('click', function (event) {
+        togglePlay(event.currentTarget);
+      });
+      app.querySelector('[data-video-play]').addEventListener('click', function (event) {
+        togglePlay(event.currentTarget);
+      });
+      app.querySelector('[data-file]').addEventListener('click', function () {
+        app.querySelector('.gca-live').textContent = 'План поездки.pdf · 2,4 МБ';
+      });
+      app.querySelector('[data-send]').addEventListener('click', function () {
+        const input = app.querySelector('.gca-input');
+        if (
+          selected.reduce(function (sum, entry) {
+            return sum + entry.file.size;
+          }, 0) > fileLimit ||
+          (!selected.length && !input.value.trim())
+        )
+          return;
+        const bubble = document.createElement('article');
+        bubble.className = 'gca-bubble';
+        bubble.setAttribute('aria-label', 'Сообщение в локальном макете');
+        let gallery = null;
+        selected.forEach(function (entry) {
+          if (entry.kind === 'image' || entry.kind === 'video') {
+            if (!gallery) {
+              gallery = document.createElement('div');
+              gallery.className = 'gca-local-gallery';
+              bubble.append(gallery);
+            }
+            const tile = document.createElement('button');
+            tile.type = 'button';
+            tile.className = 'cursor-interaction';
+            tile.setAttribute('aria-label', 'Открыть ' + entry.file.name);
+            tile.append(fileElement(entry, false));
+            tile.addEventListener('click', function () {
+              openLocal(entry, tile);
+            });
+            gallery.append(tile);
+          } else {
+            gallery = null;
+            const row = document.createElement('div');
+            row.className = 'gca-file-row';
+            const copy = document.createElement('div');
+            copy.className = 'gca-row-copy';
+            const name = document.createElement('span');
+            name.className = 'gca-row-title';
+            name.textContent = entry.file.name;
+            const size = document.createElement('span');
+            size.className = 'gca-small';
+            size.textContent = formatSize(entry.file.size);
+            copy.append(name, size);
+            if (entry.kind === 'audio') {
+              const audio = fileElement(entry, true);
+              audio.className = 'gca-local-audio';
+              copy.append(audio);
+            }
+            row.append(copy);
+            bubble.append(row);
+          }
+        });
+        if (input.value.trim()) {
+          const caption = document.createElement('div');
+          caption.className = 'gca-caption';
+          caption.textContent = input.value;
+          bubble.append(caption);
+        }
+        const time = document.createElement('div');
+        time.className = 'gca-time';
+        time.textContent = 'Локальный макет';
+        bubble.append(time);
+        app.querySelector('.gca-history').append(bubble);
+        selected = [];
+        input.value = '';
+        renderSelection();
+        app.querySelector('.gca-live').textContent =
+          'Добавлено в макет. На сервер не отправлялось.';
+        input.focus();
+      });
+      app.dataset.mockIndex = String(appIndex);
+    });
+    function render() {
+      apps.forEach(function (app) {
+        app.dataset.ready = String(state.ready);
+        app.dataset.uploading = String(state.uploading);
+        const activeViewer = app.querySelector('.gca-viewer');
+        app.querySelector('.gca-view-footer').hidden =
+          activeViewer.dataset.video !== 'true' || !state.ready;
+        app.querySelectorAll('.gca-media-meta').forEach(function (meta) {
+          meta.textContent = state.ready ? meta.dataset.detail : 'Превью пока не готово';
+        });
+      });
+    }
+    render();
+    window.addEventListener('openai:set_globals', function (event) {
+      const incoming = event.detail && event.detail.globals && event.detail.globals.widgetState;
+      const content = incoming && (incoming.modelContent || incoming);
+      if (!content) return;
+      if (typeof content.ready === 'boolean') state.ready = content.ready;
+      if (typeof content.uploading === 'boolean') state.uploading = content.uploading;
+      render();
+    });
+    if (globalThis.Tweak) {
+      const tweaks = new Tweak({
+        container: root,
+        onChange: function () {
+          render();
+          if (window.openai && window.openai.setWidgetState)
+            window.openai
+              .setWidgetState({
+                modelContent: { ready: state.ready, uploading: state.uploading },
+                privateContent: null,
+              })
+              .catch(function () {});
+        },
+      });
+      tweaks.addToggle(state, 'ready', { label: 'Превью готовы' });
+      tweaks.addToggle(state, 'uploading', { label: 'Показать отправку файлов' });
+    }
+  })();
+</script>
