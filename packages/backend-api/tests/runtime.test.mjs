@@ -22,7 +22,7 @@ for (const [format, Client] of [
     );
     assert.equal(
       Object.getOwnPropertyNames(Client.prototype).filter((name) => name !== 'constructor').length,
-      31,
+      32,
     );
   });
 
@@ -341,3 +341,90 @@ test('call history methods encode filters/cursors and preserve nullable metadata
     assert.equal(new Headers(options.headers).get('Authorization'), 'Bearer history-token');
   }
 });
+
+for (const [format, Client] of [
+  ['ESM', BackendApi],
+  ['CommonJS', createRequire(import.meta.url)('@gchat/backend-api').BackendApi],
+]) {
+  test(`${format}: multipart keeps order and filenames, binary Range preserves authorization`, async () => {
+    const calls = [];
+    const api = new Client({
+      baseUrl: '/api',
+      getAccessToken: () => 'attachment-token',
+      fetch: async (url, init) => {
+        calls.push({ url, init });
+
+        return url.endsWith('/messages')
+          ? json({ message: { attachments: [] } }, 201)
+          : new Response(new Uint8Array([0, 1, 255]), {
+              status: 206,
+              headers: {
+                'Content-Type': 'application/octet-stream',
+                'Content-Range': 'bytes 0-2/10',
+              },
+            });
+      },
+    });
+    const signal = new AbortController().signal;
+    const message = { client_message_id: 'id', parts: [{ kind: 'attachment', index: 0 }] };
+    const file = new File([new Uint8Array([0, 1, 255])], 'файл.bin');
+
+    await api.dialogsSendMessage({
+      path: { dialog_id: 'dialog' },
+      multipart: { message, files: [file] },
+      signal,
+    });
+    const { init } = calls[0];
+
+    assert.ok(init.body instanceof FormData);
+    assert.deepEqual([...init.body.keys()], ['message', 'files']);
+    assert.equal(init.body.get('message'), JSON.stringify(message));
+    assert.equal(init.body.get('files').name, 'файл.bin');
+    assert.equal(init.headers.get('Content-Type'), null);
+    assert.equal(init.headers.get('Authorization'), 'Bearer attachment-token');
+    assert.equal(init.signal, signal);
+    const result = await api.dialogsAttachmentDownload({
+      path: { dialog_id: 'dialog', message_id: 'message', attachment_id: 'file' },
+      headers: { Range: 'bytes=0-2' },
+    });
+    const { data: resultResult1, status: resultResult2 } = result;
+
+    assert.ok(resultResult1 instanceof Blob);
+    assert.deepEqual(
+      new Uint8Array(await resultResult1.arrayBuffer()),
+      new Uint8Array([0, 1, 255]),
+    );
+    assert.equal(resultResult2, 206);
+    assert.equal(calls[1].init.headers.get('Range'), 'bytes=0-2');
+    assert.equal(calls[1].init.headers.get('Authorization'), 'Bearer attachment-token');
+    await assert.rejects(
+      api.dialogsSendMessage({
+        path: { dialog_id: 'dialog' },
+        body: message,
+        multipart: { message, files: [file] },
+      }),
+      TypeError,
+    );
+  });
+
+  test(`${format}: binary failures still produce structured ApiError`, async () => {
+    const api = new Client({
+      baseUrl: '/api',
+      fetch: async () =>
+        json({ error: { code: 'DIALOGS_RANGE_NOT_SATISFIABLE', message: 'range' } }, 416),
+    });
+
+    await assert.rejects(
+      api.dialogsAttachmentDownload({
+        path: { dialog_id: 'd', message_id: 'm', attachment_id: 'a' },
+      }),
+      (error) => {
+        assert.equal(error.name, 'ApiError');
+        assert.equal(error.status, 416);
+        assert.equal(error.code, 'DIALOGS_RANGE_NOT_SATISFIABLE');
+
+        return true;
+      },
+    );
+  });
+}

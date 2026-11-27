@@ -980,6 +980,173 @@
         ]
       }
     },
+    "/dialogs/{dialog_id}/messages/{message_id}/attachments/{attachment_id}": {
+      "get": {
+        "operationId": "dialogsAttachmentDownload",
+        "parameters": [
+          {
+            "name": "dialog_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "message_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attachment_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Range",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "description": ""
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "416": {
+            "headers": {
+              "Content-Range": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "",
+        "tags": [
+          "Dialogs"
+        ]
+      }
+    },
     "/dialogs": {
       "post": {
         "operationId": "dialogsCreate",
@@ -1434,6 +1601,34 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/SendMessageDto"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "message",
+                  "files"
+                ],
+                "properties": {
+                  "message": {
+                    "$ref": "#/components/schemas/SendMessageDto"
+                  },
+                  "files": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 10,
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    }
+                  }
+                }
+              },
+              "encoding": {
+                "message": {
+                  "contentType": "application/json"
+                }
               }
             }
           }
@@ -3478,6 +3673,48 @@
           "sticker_id"
         ]
       },
+      "AttachmentPartDto": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "attachment"
+            ],
+            "type": "string"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9
+          }
+        },
+        "required": [
+          "kind",
+          "index"
+        ]
+      },
+      "AttachmentDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000000
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "size",
+          "name"
+        ]
+      },
       "ReplyInfoDto": {
         "type": "object",
         "properties": {
@@ -3600,6 +3837,28 @@
       "MessageDto": {
         "type": "object",
         "properties": {
+          "parts": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TextContentDto"
+                },
+                {
+                  "$ref": "#/components/schemas/StickerContentDto"
+                },
+                {
+                  "$ref": "#/components/schemas/AttachmentPartDto"
+                }
+              ]
+            }
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachmentDto"
+            }
+          },
           "reply": {
             "nullable": true,
             "type": "object",
@@ -3693,6 +3952,8 @@
           }
         },
         "required": [
+          "parts",
+          "attachments",
           "reply",
           "forward",
           "reactions",
@@ -3868,13 +4129,30 @@
               }
             ]
           },
+          "parts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TextContentDto"
+                },
+                {
+                  "$ref": "#/components/schemas/StickerContentDto"
+                },
+                {
+                  "$ref": "#/components/schemas/AttachmentPartDto"
+                }
+              ]
+            }
+          },
           "client_message_id": {
             "type": "string",
             "format": "uuid"
           }
         },
         "required": [
-          "content",
           "client_message_id"
         ]
       },

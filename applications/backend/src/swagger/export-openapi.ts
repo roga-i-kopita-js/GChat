@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import type { Type } from '@nestjs/common';
-import { GUARDS_METADATA, PATH_METADATA } from '@nestjs/common/constants.js';
+import { GUARDS_METADATA, INTERCEPTORS_METADATA, PATH_METADATA } from '@nestjs/common/constants.js';
 import type { OpenAPIObject } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 
@@ -44,6 +44,7 @@ export async function exportOpenApiDocument(): Promise<OpenAPIObject> {
     resolve(dirname(fileURLToPath(import.meta.url)), '..'),
   );
   const tokens = new Set<Type<unknown>>();
+  const interceptors = new Set<Type<unknown>>();
 
   for (const controller of controllers) {
     const dependencies: Type<unknown>[] =
@@ -66,6 +67,13 @@ export async function exportOpenApiDocument(): Promise<OpenAPIObject> {
       for (const guard of guards) {
         tokens.add(guard);
       }
+
+      const handlers: Type<unknown>[] = Reflect.getMetadata(INTERCEPTORS_METADATA, target) ?? [];
+
+      for (const handler of handlers) {
+        interceptors.add(handler);
+        tokens.add(handler);
+      }
     }
   }
 
@@ -79,6 +87,10 @@ export async function exportOpenApiDocument(): Promise<OpenAPIObject> {
 
   for (const token of tokens) {
     builder.overrideGuard(token).useValue({});
+  }
+
+  for (const interceptor of interceptors) {
+    builder.overrideInterceptor(interceptor).useValue({});
   }
 
   const module = await builder.compile();

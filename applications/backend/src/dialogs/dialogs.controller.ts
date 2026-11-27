@@ -13,11 +13,13 @@ import {
   Req,
   Res,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
   ApiCreatedResponse,
+  ApiExtraModels,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -28,6 +30,7 @@ import {
   ApiTags,
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
+  getSchemaPath,
 } from '@nestjs/swagger';
 
 import { AuthGuard, type AuthIdentity } from '../auth/auth.guard.js';
@@ -49,6 +52,7 @@ import {
   SendMessageDto,
   SetReactionDto,
 } from './dialogs.dto.js';
+import { DialogsMultipart, type UploadRequest } from './dialogs.multipart.js';
 import { DialogsService } from './dialogs.service.js';
 import { contentValue, queryInteger } from './dialogs.validation.js';
 interface Request {
@@ -145,28 +149,59 @@ export class DialogsController {
   }
 
   @Post(':dialog_id/messages')
+  @UseInterceptors(DialogsMultipart)
+  @ApiExtraModels(SendMessageDto)
   @Header('Cache-Control', 'no-store')
-  @ApiOperation({ operationId: 'dialogsSendMessage' })
+  @ApiOperation({
+    operationId: 'dialogsSendMessage',
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': { schema: { $ref: getSchemaPath(SendMessageDto) } },
+        'multipart/form-data': {
+          schema: {
+            type: 'object',
+            required: ['message', 'files'],
+            properties: {
+              message: { $ref: getSchemaPath(SendMessageDto) },
+              files: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 10,
+                items: { type: 'string', format: 'binary' },
+              },
+            },
+          },
+          encoding: { message: { contentType: 'application/json' } },
+        },
+      },
+    },
+  })
   @ApiOkResponse({ type: MessageResponseDto })
   @ApiCreatedResponse({ type: MessageResponseDto })
   @ApiResponse({ status: 413, type: ErrorResponseDto })
   async send(
-    @Req() req: Request,
+    @Req() req: UploadRequest,
     @Param('dialog_id', new ParseUUIDPipe()) id: string,
     @Body() input: SendMessageDto,
     @Res({ passthrough: true }) res: StatusResponse,
   ): Promise<MessageResponseDto> {
-    const content = contentValue(input.content, this.error);
-    const result = await this.dialogs.send(req.user, id.toLowerCase(), {
-      client_message_id: input.client_message_id.toLowerCase(),
-      reply_to: input.reply_to
-        ? {
-            message_id: input.reply_to.message_id.toLowerCase(),
-            expected_version: input.reply_to.expected_version,
-          }
-        : null,
-      content,
-    });
+    const result = await this.dialogs.send(
+      req.user,
+      id.toLowerCase(),
+      {
+        client_message_id: input.client_message_id.toLowerCase(),
+        reply_to: input.reply_to
+          ? {
+              message_id: input.reply_to.message_id.toLowerCase(),
+              expected_version: input.reply_to.expected_version,
+            }
+          : null,
+        ...(input.content !== undefined ? { content: input.content } : {}),
+        ...(input.parts !== undefined ? { parts: input.parts } : {}),
+      },
+      req.dialogUpload,
+    );
 
     const { created: resultCreated2 } = result;
 

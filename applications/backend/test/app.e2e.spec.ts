@@ -104,6 +104,7 @@ describe('Backend HTTP', (): void => {
       '/dialogs/{dialog_id}/messages',
       '/dialogs/{dialog_id}/messages/by-client-id/{client_message_id}',
       '/dialogs/{dialog_id}/messages/{message_id}',
+      '/dialogs/{dialog_id}/messages/{message_id}/attachments/{attachment_id}',
       '/dialogs/{dialog_id}/messages/{message_id}/reactions',
       '/dialogs/{dialog_id}/permissions',
       '/dialogs/{dialog_id}/read',

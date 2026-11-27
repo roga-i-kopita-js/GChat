@@ -3,6 +3,7 @@ import { reactionEmojis } from '@gchat/dialog-assets';
 import { ApiExtraModels, ApiProperty, getSchemaPath } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsArray,
   IsBoolean,
   IsInt,
   IsObject,
@@ -14,6 +15,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 
+import type { MessagePart } from './dialogs.parts.js';
 import type { MessageContent } from './dialogs.validation.js';
 
 export class ForwardMessageDto {
@@ -71,6 +73,17 @@ export class StickerContentDto {
   @ApiProperty({ enum: [...stickerIds] }) sticker_id!: string;
 }
 
+export class AttachmentPartDto {
+  @ApiProperty({ enum: ['attachment'] }) kind!: 'attachment';
+  @ApiProperty({ type: 'integer', minimum: 0, maximum: 9 }) index!: number;
+}
+
+export class AttachmentDto {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  name!: string;
+  @ApiProperty({ type: 'integer', minimum: 0, maximum: 100000000 }) size!: number;
+}
+
 export class ReplyToDto {
   @IsUUID() message_id!: string;
   @IsInt() @Min(1) @Max(Number.MAX_SAFE_INTEGER) expected_version!: number;
@@ -89,7 +102,7 @@ export class ReplyInfoDto {
   content!: MessageContent;
 }
 
-@ApiExtraModels(TextContentDto, StickerContentDto)
+@ApiExtraModels(TextContentDto, StickerContentDto, AttachmentPartDto)
 export class SendMessageDto {
   @IsOptional()
   @IsObject()
@@ -98,11 +111,29 @@ export class SendMessageDto {
   @ApiProperty({ type: () => ReplyToDto, required: false, nullable: true })
   reply_to?: ReplyToDto | null;
   @IsUUID() client_message_id!: string;
+  @IsOptional()
   @IsObject()
   @ApiProperty({
+    required: false,
     oneOf: [{ $ref: getSchemaPath(TextContentDto) }, { $ref: getSchemaPath(StickerContentDto) }],
   })
-  content!: MessageContent;
+  content?: MessageContent;
+  @IsOptional()
+  @IsArray()
+  @ApiProperty({
+    required: false,
+    type: 'array',
+    minItems: 1,
+    maxItems: 32,
+    items: {
+      oneOf: [
+        { $ref: getSchemaPath(TextContentDto) },
+        { $ref: getSchemaPath(StickerContentDto) },
+        { $ref: getSchemaPath(AttachmentPartDto) },
+      ],
+    },
+  })
+  parts?: MessagePart[];
 }
 
 @ApiExtraModels(TextContentDto)
@@ -133,8 +164,20 @@ export class ReadDialogDto {
   sequence!: number;
 }
 
-@ApiExtraModels(TextContentDto, StickerContentDto)
+@ApiExtraModels(TextContentDto, StickerContentDto, AttachmentPartDto)
 export class MessageDto {
+  @ApiProperty({
+    type: 'array',
+    items: {
+      oneOf: [
+        { $ref: getSchemaPath(TextContentDto) },
+        { $ref: getSchemaPath(StickerContentDto) },
+        { $ref: getSchemaPath(AttachmentPartDto) },
+      ],
+    },
+  })
+  parts!: MessagePart[];
+  @ApiProperty({ type: () => [AttachmentDto] }) attachments!: AttachmentDto[];
   @ApiProperty({ type: () => ReplyInfoDto, nullable: true }) reply!: ReplyInfoDto | null;
   @ApiProperty({ type: () => ForwardInfoDto, nullable: true }) forward!: ForwardInfoDto | null;
   reaction_version!: number;

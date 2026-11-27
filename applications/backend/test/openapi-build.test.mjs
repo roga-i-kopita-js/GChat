@@ -60,6 +60,31 @@ test('standalone OpenAPI equals the HTTP application document from the same Nest
     assert.equal(document.paths['/calls/history/{call_id}'].get.operationId, 'callsHistoryGet');
     assert.deepEqual(document.paths['/calls/history'].get.security, [{ bearer: [] }]);
     assert.deepEqual(document.paths['/calls/history/{call_id}'].get.security, [{ bearer: [] }]);
+    const upload = document.paths['/dialogs/{dialog_id}/messages'].post;
+
+    assert.deepEqual(Object.keys(upload.requestBody.content).sort(), [
+      'application/json',
+      'multipart/form-data',
+    ]);
+    assert.equal(
+      upload.requestBody.content['multipart/form-data'].encoding.message.contentType,
+      'application/json',
+    );
+    assert.ok(document.components.schemas.SendMessageDto.properties.parts);
+    assert.ok(document.components.schemas.MessageDto.required.includes('attachments'));
+    assert.equal(document.components.schemas.AttachmentDto.properties.manifest_id, undefined);
+    const download =
+      document.paths['/dialogs/{dialog_id}/messages/{message_id}/attachments/{attachment_id}'].get;
+
+    assert.equal(
+      download.responses['206'].content['application/octet-stream'].schema.format,
+      'binary',
+    );
+    assert.ok(
+      download.parameters.some(
+        (parameter) => parameter.in === 'header' && parameter.name === 'Range',
+      ),
+    );
     const history = document.components.schemas.CallHistoryItemDto;
 
     assert.equal(history.properties.started_at.nullable, true);

@@ -33,3 +33,32 @@ api.groupsList({ query: {} });
 api.healthcheckHealth({ url: '/different' });
 // @ts-expect-error required baseUrl
 new BackendApi({});
+
+api.dialogsSendMessage({
+  path: { dialog_id: 'id' },
+  body: { client_message_id: 'id', content: { kind: 'text', text: 'legacy' } },
+});
+api.dialogsSendMessage({
+  path: { dialog_id: 'id' },
+  multipart: {
+    message: { client_message_id: 'id', parts: [{ kind: 'attachment', index: 0 }] },
+    files: [new Blob(['bytes'])],
+  },
+});
+const binary: Promise<ApiResult<Blob>> = api.dialogsAttachmentDownload({
+  path: { dialog_id: 'id', message_id: 'id', attachment_id: 'id' },
+  headers: { Range: 'bytes=0-2' },
+});
+
+void binary;
+// @ts-expect-error body and multipart cannot be provided together
+api.dialogsSendMessage({
+  path: { dialog_id: 'id' },
+  body: { client_message_id: 'id' },
+  multipart: { message: { client_message_id: 'id' }, files: [] },
+});
+api.dialogsSendMessage({
+  path: { dialog_id: 'id' },
+  // @ts-expect-error multipart file must be a Blob
+  multipart: { message: { client_message_id: 'id' }, files: ['bytes'] },
+});

@@ -9,7 +9,7 @@ const schema = JSON.parse(await readFile(new URL('../openapi.json', import.meta.
 test('real schema contains all operations', () => {
   const operations = validateSchema(schema);
 
-  assert.equal(operations.length, 31);
+  assert.equal(operations.length, 32);
   assert.deepEqual(
     operations
       .filter(({ operation }) => operation.operationId.startsWith('callsHistory'))
@@ -23,6 +23,7 @@ test('real schema contains all operations', () => {
       .filter((id) => id.startsWith('dialogs'))
       .sort(),
     [
+      'dialogsAttachmentDownload',
       'dialogsCreate',
       'dialogsGet',
       'dialogsHistory',

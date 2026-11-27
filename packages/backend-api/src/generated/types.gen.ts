@@ -113,6 +113,17 @@ export type StickerContentDto = {
     | 'animal-pals-v1-bunny';
 };
 
+export type AttachmentPartDto = {
+  kind: 'attachment';
+  index: number;
+};
+
+export type AttachmentDto = {
+  id: string;
+  size: number;
+  name: string;
+};
+
 export type ReplyInfoDto = {
   message_id: string;
   sequence: number;
@@ -144,6 +155,8 @@ export type OwnReactionStateDto = {
 };
 
 export type MessageDto = {
+  parts: Array<TextContentDto | StickerContentDto | AttachmentPartDto>;
+  attachments: Array<AttachmentDto>;
   reply: ReplyInfoDto | null;
   forward: ForwardInfoDto | null;
   reactions: Array<ReactionDto>;
@@ -202,7 +215,8 @@ export type ReplyToDto = {
 
 export type SendMessageDto = {
   reply_to?: ReplyToDto | null;
-  content: TextContentDto | StickerContentDto;
+  content?: TextContentDto | StickerContentDto;
+  parts?: Array<TextContentDto | StickerContentDto | AttachmentPartDto>;
   client_message_id: string;
 };
 
@@ -711,6 +725,43 @@ export type AdminEnableUserResponses = {
 };
 
 export type AdminEnableUserResponse = AdminEnableUserResponses[keyof AdminEnableUserResponses];
+
+export type DialogsAttachmentDownloadData = {
+  body?: never;
+  headers?: {
+    'If-Range'?: string;
+    Range?: string;
+  };
+  path: {
+    dialog_id: string;
+    message_id: string;
+    attachment_id: string;
+  };
+  query?: never;
+  url: '/dialogs/{dialog_id}/messages/{message_id}/attachments/{attachment_id}';
+};
+
+export type DialogsAttachmentDownloadErrors = {
+  400: ErrorResponseDto;
+  401: ErrorResponseDto;
+  403: ErrorResponseDto;
+  404: ErrorResponseDto;
+  416: ErrorResponseDto;
+  429: ErrorResponseDto;
+  500: ErrorResponseDto;
+  503: ErrorResponseDto;
+};
+
+export type DialogsAttachmentDownloadError =
+  DialogsAttachmentDownloadErrors[keyof DialogsAttachmentDownloadErrors];
+
+export type DialogsAttachmentDownloadResponses = {
+  200: Blob | File;
+  206: Blob | File;
+};
+
+export type DialogsAttachmentDownloadResponse =
+  DialogsAttachmentDownloadResponses[keyof DialogsAttachmentDownloadResponses];
 
 export type DialogsListData = {
   body?: never;

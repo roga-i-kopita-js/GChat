@@ -92,6 +92,13 @@
       "when": 1795213137336,
       "tag": "0012_storage",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795726339886,
+      "tag": "0013_dialog_attachments",
+      "breakpoints": true
     }
   ]
 }

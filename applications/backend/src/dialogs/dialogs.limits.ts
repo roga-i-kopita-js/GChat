@@ -15,11 +15,13 @@ export class DialogsLimits {
 
   async check(
     userId: string,
-    group: 'send' | 'create' | 'get' | 'read' | 'reaction',
+    group: 'send' | 'create' | 'get' | 'read' | 'reaction' | 'upload',
   ): Promise<void> {
     let bucketSettings;
 
-    if (group === 'create') {
+    if (group === 'upload') {
+      bucketSettings = [0.1, 2];
+    } else if (group === 'create') {
       bucketSettings = [1, 5];
     } else if (group === 'get') {
       bucketSettings = [10, 20];

@@ -10,7 +10,7 @@ if values[1] or values[2] then
  if not credit or not previous or credit<0 or credit>c*1000 or credit~=math.floor(credit) or previous<0 or previous>9007199254740991 or previous~=math.floor(previous) then return redis.error_reply('Invalid bucket') end
 end
 now=math.max(now,previous);
-credit=math.min(c*1000, credit+math.min(now-previous,math.ceil(c*1000/r))*r);
+credit=math.floor(math.min(c*1000, credit+math.min(now-previous,math.ceil(c*1000/r))*r));
 local wait=0;
 if credit>=1000 then credit=credit-1000 else wait=math.ceil((1000-credit)/r) end
 redis.call('HSET',KEYS[1],'credit_ms',credit,'updated_at_ms',now);

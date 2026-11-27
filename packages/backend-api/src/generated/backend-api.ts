@@ -174,6 +174,28 @@ export class BackendApi {
     );
   }
 
+  dialogsAttachmentDownload(
+    args: Pick<Types.DialogsAttachmentDownloadData, 'path' | 'headers'> & { signal?: AbortSignal },
+  ): Promise<ApiResult<Blob>> {
+    return this.transport.request<Blob>(
+      {
+        path: '/dialogs/{dialog_id}/messages/{message_id}/attachments/{attachment_id}',
+        method: 'get',
+        protected: true,
+        binary: true,
+        emptyResponses: [],
+        parameters: [
+          { name: 'dialog_id', in: 'path' },
+          { name: 'message_id', in: 'path' },
+          { name: 'attachment_id', in: 'path' },
+          { name: 'If-Range', in: 'header' },
+          { name: 'Range', in: 'header' },
+        ],
+      },
+      args,
+    );
+  }
+
   dialogsCreate(
     args: Pick<Types.DialogsCreateData, 'body'> & { signal?: AbortSignal },
   ): Promise<ApiResult<NormalizeVoid<Types.DialogsCreateResponse>>> {
@@ -232,13 +254,18 @@ export class BackendApi {
   }
 
   dialogsSendMessage(
-    args: Pick<Types.DialogsSendMessageData, 'body' | 'path'> & { signal?: AbortSignal },
+    args: Pick<Types.DialogsSendMessageData, 'path'> &
+      (
+        | { body: Types.SendMessageDto; multipart?: never }
+        | { body?: never; multipart: { message: Types.SendMessageDto; files: Blob[] } }
+      ) & { signal?: AbortSignal },
   ): Promise<ApiResult<NormalizeVoid<Types.DialogsSendMessageResponse>>> {
     return this.transport.request<NormalizeVoid<Types.DialogsSendMessageResponse>>(
       {
         path: '/dialogs/{dialog_id}/messages',
         method: 'post',
         protected: true,
+        multipart: { message: 'json', files: 'files' },
         emptyResponses: [],
         parameters: [{ name: 'dialog_id', in: 'path' }],
       },

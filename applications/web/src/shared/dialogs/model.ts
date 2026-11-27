@@ -25,7 +25,7 @@ const sendContentSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
-export type DialogMessage = Omit<MessageDto, 'content' | 'reply'> & {
+export type DialogMessage = Omit<MessageDto, 'content' | 'reply' | 'parts' | 'attachments'> & {
   reply: ReplyInfo | null;
   content: z.infer<typeof contentSchema>;
   actions_verified: boolean;
@@ -442,7 +442,7 @@ export function commitPage(
   return next;
 }
 
-export type MessageInput = SendMessageDto['content'];
+export type MessageInput = NonNullable<SendMessageDto['content']>;
 
 export interface EditPage extends Page {
   next_edit_sequence: number;

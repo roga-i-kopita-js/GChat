@@ -30,7 +30,7 @@ await createClient({
 // It never contains a handwritten endpoint list or duplicates DTO generation.
 const typeSource = await readFile(`${output}/types.gen.ts`, 'utf8');
 const members = operations.map(
-  ({ path, method, operation, parameters, protected: authenticated }) => {
+  ({ path, method, operation, parameters, multipart, binary, protected: authenticated }) => {
     const id = operation.operationId;
     const prefix = id[0].toUpperCase() + id.slice(1);
 
@@ -56,11 +56,23 @@ const members = operations.map(
       sections.push('query');
     }
 
+    if (parameters.some((p) => p.in === 'header')) {
+      sections.push('headers');
+    }
+
     const required = operation.requestBody?.required || parameters.some((p) => p.required);
     const descriptor = {
       path,
       method,
       protected: authenticated,
+      ...(multipart
+        ? {
+            multipart: Object.fromEntries(
+              Object.entries(multipart).map(([name, field]) => [name, field.kind]),
+            ),
+          }
+        : {}),
+      ...(binary ? { binary: true } : {}),
       emptyResponses: Object.entries(operation.responses)
         .filter(([status, response]) => /^2\d\d$/.test(status) && !response.content)
         .map(([status]) => Number(status)),
@@ -71,10 +83,29 @@ const members = operations.map(
         ...(explode !== undefined && { explode }),
       })),
     };
-    const response = `NormalizeVoid<Types.${prefix}Response>`;
+    const response = binary ? 'Blob' : `NormalizeVoid<Types.${prefix}Response>`;
+    let argumentsType = `Pick<Types.${prefix}Data, ${sections.map((s) => `'${s}'`).join(' | ') || 'never'}>`;
+
+    if (multipart) {
+      const jsonRef = operation.requestBody.content['application/json'].schema.$ref;
+
+      if (!jsonRef?.startsWith('#/components/schemas/')) {
+        throw new Error(`Multipart requires a named JSON DTO: ${id}`);
+      }
+
+      const baseSections = sections.filter((section) => section !== 'body');
+      const form = Object.entries(multipart)
+        .map(
+          ([name, field]) =>
+            `${JSON.stringify(name)}: ${field.kind === 'json' ? `Types.${field.type}` : 'Blob[]'}`,
+        )
+        .join('; ');
+
+      argumentsType = `Pick<Types.${prefix}Data, ${baseSections.map((section) => `'${section}'`).join(' | ') || 'never'}> & ({body: Types.${jsonRef.split('/').at(-1)}; multipart?: never} | {body?: never; multipart: {${form}}})`;
+    }
 
     return `
-  ${id}(args: Pick<Types.${prefix}Data, ${sections.map((s) => `'${s}'`).join(' | ') || 'never'}> & { signal?: AbortSignal }${required ? '' : ' = {}'}): Promise<ApiResult<${response}>> {
+  ${id}(args: ${argumentsType} & { signal?: AbortSignal }${required ? '' : ' = {}'}): Promise<ApiResult<${response}>> {
     return this.transport.request<${response}>(${JSON.stringify(descriptor)}, args);
   }`;
   },

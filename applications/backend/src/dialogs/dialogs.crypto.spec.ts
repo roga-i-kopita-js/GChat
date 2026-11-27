@@ -266,3 +266,67 @@ describe('reply encryption v4', () => {
     );
   });
 });
+
+describe('Attachment envelope v5', (): void => {
+  it('authenticates original references, parts and metadata and keeps them across reactions', (): void => {
+    const { crypto, row } = setup();
+    const metadata = { ...row, encryptionVersion: 5 };
+    const content = { kind: 'text' as const, text: 'Файл' };
+    const attachment = {
+      id: randomUUID(),
+      name: 'private.txt',
+      size: 42,
+      file_id: randomUUID(),
+      manifest_id: randomUUID(),
+    };
+    const envelope = {
+      content,
+      forward: null,
+      reply: null,
+      reaction_state: [],
+      parts: [{ kind: 'attachment' as const, index: 0 }],
+      attachments: [attachment],
+    };
+    const encrypted = crypto.encrypt(metadata, content, envelope);
+    const saved = { ...metadata, ...encrypted };
+
+    expect(crypto.decryptEnvelope(saved)).toEqual(envelope);
+    expect(encrypted.ciphertext.includes(Buffer.from('private.txt'))).toBe(false);
+    expect((): unknown => crypto.decryptEnvelope({ ...saved, id: randomUUID() })).toThrow();
+    const changed = Buffer.from(encrypted.ciphertext);
+
+    changed[changed.length - 1] ^= 1;
+    expect((): unknown => crypto.decryptEnvelope({ ...saved, ciphertext: changed })).toThrow();
+  });
+
+  it('fails closed on a mismatched compatibility projection or invalid file index', (): void => {
+    const { crypto, row } = setup();
+    const metadata = { ...row, encryptionVersion: 5 };
+    const content = { kind: 'text' as const, text: 'wrong' };
+    const attachment = {
+      id: randomUUID(),
+      name: 'file',
+      size: 0,
+      file_id: randomUUID(),
+      manifest_id: randomUUID(),
+    };
+    const envelope = {
+      content,
+      forward: null,
+      reply: null,
+      reaction_state: [],
+      parts: [{ kind: 'attachment' as const, index: 0 }],
+      attachments: [attachment],
+    };
+
+    expect((): unknown =>
+      crypto.decryptEnvelope({ ...metadata, ...crypto.encrypt(metadata, content, envelope) }),
+    ).toThrow();
+    const correct = { kind: 'text' as const, text: 'Файл' };
+    const invalid = { ...envelope, parts: [{ kind: 'attachment' as const, index: 1 }] };
+
+    expect((): unknown =>
+      crypto.decryptEnvelope({ ...metadata, ...crypto.encrypt(metadata, correct, invalid) }),
+    ).toThrow();
+  });
+});

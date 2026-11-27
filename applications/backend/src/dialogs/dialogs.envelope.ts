@@ -1,6 +1,13 @@
 import { normalizeReaction, reactionEmojis } from '@gchat/dialog-assets';
 
 import type { ErrorService } from '../error/error.service.js';
+import {
+  attachmentsValue,
+  type MessagePart,
+  partsValue,
+  projectContent,
+  type StoredAttachment,
+} from './dialogs.parts.js';
 import { contentValue, type MessageContent } from './dialogs.validation.js';
 
 export interface ForwardInfo {
@@ -25,6 +32,8 @@ export interface ReplyInfo {
 }
 
 export interface MessageEnvelope {
+  parts?: MessagePart[];
+  attachments?: StoredAttachment[];
   content: MessageContent;
   forward: ForwardInfo | null;
   reply: ReplyInfo | null;
@@ -51,12 +60,15 @@ export function envelopeValue(
   reactionVersion: number,
   encryptionVersion = 4,
 ): MessageEnvelope {
-  const envelope = object(
-    value,
-    encryptionVersion === 3
-      ? ['content', 'forward', 'reaction_state']
-      : ['content', 'forward', 'reply', 'reaction_state'],
-  );
+  let keys = ['content', 'forward', 'reply', 'reaction_state'];
+
+  if (encryptionVersion >= 5) {
+    keys = [...keys, 'parts', 'attachments'];
+  } else if (encryptionVersion === 3) {
+    keys = ['content', 'forward', 'reaction_state'];
+  }
+
+  const envelope = object(value, keys);
   let reply: ReplyInfo | null = null;
 
   if (encryptionVersion >= 4 && envelope.reply !== null) {
@@ -170,7 +182,23 @@ export function envelopeValue(
     throw new Error('Invalid reaction version');
   }
 
-  return { content: contentValue(envelope.content, error), forward, reply, reaction_state };
+  const content = contentValue(envelope.content, error);
+
+  if (encryptionVersion >= 5) {
+    const attachments = attachmentsValue(envelope.attachments);
+    const parts = partsValue(envelope.parts, attachments.length, error);
+
+    if (
+      JSON.stringify(content) !== JSON.stringify(projectContent(parts)) ||
+      attachments.reduce((sum, item): number => sum + item.size, 0) > 100000000
+    ) {
+      throw new Error('Invalid message parts');
+    }
+
+    return { content, forward, reply, reaction_state, parts, attachments };
+  }
+
+  return { content, forward, reply, reaction_state };
 }
 
 export function sortReactions(cells: ReactionCell[]): ReactionCell[] {

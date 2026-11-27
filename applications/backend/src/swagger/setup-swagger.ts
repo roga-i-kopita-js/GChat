@@ -1,11 +1,21 @@
 import type { INestApplication } from '@nestjs/common';
 import { METHOD_METADATA } from '@nestjs/common/constants.js';
 import { MetadataScanner, ModulesContainer } from '@nestjs/core';
-import type { OpenAPIObject } from '@nestjs/swagger';
+import type { OpenAPIObject, OperationObject } from '@nestjs/swagger';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+
+function isOperation(value: unknown): value is OperationObject {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    'operationId' in value &&
+    typeof value.operationId === 'string'
+  );
+}
 
 export function createOpenApiDocument(app: INestApplication): OpenAPIObject {
   const ids = new Set<string>();
+  const explicitBodies = new Map<string, NonNullable<OperationObject['requestBody']>>();
   const scanner = new MetadataScanner();
 
   for (const module of app.get(ModulesContainer).values()) {
@@ -21,7 +31,7 @@ export function createOpenApiDocument(app: INestApplication): OpenAPIObject {
           continue;
         }
 
-        const operation: { operationId?: string } =
+        const operation: Partial<OperationObject> =
           Reflect.getMetadata('swagger/apiOperation', method) ?? {};
         const id = operation.operationId;
 
@@ -30,6 +40,10 @@ export function createOpenApiDocument(app: INestApplication): OpenAPIObject {
         }
 
         ids.add(id);
+
+        if (operation.requestBody) {
+          explicitBodies.set(id, operation.requestBody);
+        }
       }
     }
   }
@@ -41,7 +55,23 @@ export function createOpenApiDocument(app: INestApplication): OpenAPIObject {
     .addBearerAuth()
     .build();
 
-  return SwaggerModule.createDocument(app, config);
+  const document = SwaggerModule.createDocument(app, config);
+
+  // Swagger's reflected @Body parameter replaces explicit multi-media request bodies.
+  // Preserve controller-authored schemas after model discovery, for both export paths.
+  for (const item of Object.values(document.paths)) {
+    for (const operation of Object.values(item ?? {})) {
+      if (isOperation(operation)) {
+        const body = explicitBodies.get(operation.operationId ?? '');
+
+        if (body) {
+          operation.requestBody = body;
+        }
+      }
+    }
+  }
+
+  return document;
 }
 
 export function setupSwagger(app: INestApplication): OpenAPIObject {

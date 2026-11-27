@@ -62,6 +62,8 @@ function fixture(): any {
       payload: { dialog_id: 'dialog', last_sequence: 1 },
     },
     message: {
+      parts: [],
+      attachments: [],
       message_id: 'message',
       dialog_id: 'dialog',
       sender_id: 'sender',

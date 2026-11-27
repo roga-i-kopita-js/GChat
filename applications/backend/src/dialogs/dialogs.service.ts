@@ -29,7 +29,10 @@ import type {
 } from './dialogs.dto.js';
 import { type MessageEnvelope, type ReplyInfo, sortReactions } from './dialogs.envelope.js';
 import { DialogsEvents } from './dialogs.events.js';
+import { DialogsFiles, type PreparedUpload } from './dialogs.files.js';
 import { DialogsLimits } from './dialogs.limits.js';
+import type { StoredAttachment } from './dialogs.parts.js';
+import { projectContent, sendParts } from './dialogs.parts.js';
 import { dialogMessages, type DialogRow, dialogs, type MessageRow } from './dialogs.schema.js';
 import { contentValue } from './dialogs.validation.js';
 
@@ -44,6 +47,7 @@ export class DialogsService {
     private readonly limits: DialogsLimits,
     private readonly error: ErrorService,
     private readonly events: DialogsEvents,
+    private readonly files: DialogsFiles,
   ) {}
 
   private async transaction<T>(work: (tx: DatabaseTransaction) => Promise<T>): Promise<T> {
@@ -192,6 +196,10 @@ export class DialogsService {
       edit_sequence: row.editSequence,
       last_edit_id: row.lastEditId,
       content: envelope.content,
+      parts: envelope.parts ?? [envelope.content],
+      attachments: (envelope.attachments ?? []).map(
+        ({ id, name, size }): { id: string; name: string; size: number } => ({ id, name, size }),
+      ),
       forward: envelope.forward,
       reply: envelope.reply,
       reaction_version: row.reactionVersion,
@@ -425,14 +433,90 @@ export class DialogsService {
     });
   }
 
+  async uploadAccess(actor: AuthIdentity, id: string): Promise<void> {
+    this.files.enabled();
+    await this.limits.check(actor.userId, 'send');
+    await this.limits.check(actor.userId, 'upload');
+    await this.transaction(async (tx): Promise<void> => {
+      const initial = await this.own(tx, actor.userId, id);
+      const rights = await this.access(tx, actor, this.peer(initial, actor.userId));
+
+      const { can_send } = rights;
+
+      if (!can_send) {
+        this.denied();
+      }
+    });
+  }
+
+  async beginUpload(
+    actor: AuthIdentity,
+    id: string,
+    clientMessageId: string,
+  ): Promise<PreparedUpload> {
+    return this.transaction(async (tx): Promise<PreparedUpload> => {
+      const initial = await this.own(tx, actor.userId, id);
+      const rights = await this.access(tx, actor, this.peer(initial, actor.userId));
+
+      const { can_send } = rights;
+
+      if (!can_send) {
+        this.denied();
+      }
+
+      await this.own(tx, actor.userId, id, true);
+      const existing = await this.clientMessage(tx, actor.userId, id, clientMessageId);
+
+      const { id: messageId } = existing ?? {};
+
+      return this.files.claim(tx, actor.userId, id, clientMessageId, messageId ?? null);
+    });
+  }
+
+  async attachment(
+    actor: AuthIdentity,
+    id: string,
+    messageId: string,
+    attachmentId: string,
+  ): Promise<StoredAttachment> {
+    return this.transaction(async (tx): Promise<StoredAttachment> => {
+      await this.readable(tx, actor, id);
+      const [row] = await tx
+        .select()
+        .from(dialogMessages)
+        .where(and(eq(dialogMessages.dialogId, id), eq(dialogMessages.id, messageId)));
+
+      if (!row) {
+        throw this.error.notFound();
+      }
+
+      const attachments = this.crypto.decryptEnvelope(row).attachments ?? [];
+      const ordinal = attachments.findIndex((item): boolean => item.id === attachmentId);
+      const item = attachments[ordinal];
+
+      if (!item) {
+        throw this.error.notFound();
+      }
+
+      await this.files.checkLink(tx, messageId, ordinal, item);
+
+      return item;
+    });
+  }
+
   async send(
     actor: AuthIdentity,
     id: string,
     input: SendMessageDto,
+    upload?: PreparedUpload,
   ): Promise<{ message: MessageDto; created: boolean }> {
-    const content = contentValue(input.content, this.error);
+    const parts = sendParts(input, upload?.fileCount ?? 0, this.error);
+    const content = projectContent(parts);
 
-    await this.limits.check(actor.userId, 'send');
+    if (!upload) {
+      await this.limits.check(actor.userId, 'send');
+    }
+
     // Reservation completes before any business locks or transaction acquire a connection.
     const reserved = await this.crypto.reserve();
     const result = await this.transaction(
@@ -466,6 +550,10 @@ export class DialogsService {
 
         if (existing) {
           return { message: this.message(existing, dialog, actor.userId), created: false, users };
+        }
+
+        if (upload?.repeat) {
+          throw this.error.serviceUnavailable();
         }
 
         if (!reserved) {
@@ -541,7 +629,7 @@ export class DialogsService {
           clientMessageId: input.client_message_id,
           sequence: dialogLastSequence + 1,
           createdAt: clock.now,
-          encryptionVersion: 4,
+          encryptionVersion: 5,
           reactionVersion: 0,
           reactionSequence: 0,
           version: 1,
@@ -555,6 +643,8 @@ export class DialogsService {
           forward: null,
           reply,
           reaction_state: [],
+          parts,
+          attachments: upload?.attachments ?? [],
         });
 
         const [message] = await tx
@@ -564,6 +654,10 @@ export class DialogsService {
 
         if (!message) {
           throw this.error.internal();
+        }
+
+        if (upload) {
+          await this.files.confirm(tx, upload, message.id);
         }
 
         await tx
@@ -677,10 +771,14 @@ export class DialogsService {
         }
 
         const current = this.message(row, dialog, actor.userId);
+        const envelope = this.crypto.decryptEnvelope(row);
+        const parts = envelope.parts ?? [envelope.content];
 
         if (
           row.senderId !== actor.userId ||
           current.content.kind !== 'text' ||
+          parts.filter((part): boolean => part.kind === 'text').length !== 1 ||
+          parts.some((part): boolean => part.kind === 'sticker') ||
           current.forward !== null
         ) {
           throw this.error.forbidden();
@@ -729,12 +827,14 @@ export class DialogsService {
           editSequence: dialogLastEditSequence5 + 1,
           editedAt: clock.now,
           lastEditId: input.client_edit_id,
-          encryptionVersion: 4,
+          encryptionVersion: 5,
           encryptionKeyId: this.crypto.active,
         };
         const encrypted = this.crypto.encrypt(metadata, content, {
-          ...this.crypto.decryptEnvelope(row),
+          ...envelope,
           content,
+          parts: parts.map((part): typeof part => (part.kind === 'text' ? content : part)),
+          attachments: envelope.attachments ?? [],
         });
 
         const [updated] = await tx
@@ -1060,6 +1160,11 @@ export class DialogsService {
         forward: { author: author ? { id: author.id, display_name: author.displayName } : null },
         reply: null,
         reaction_state: [],
+        parts: envelope.parts ?? [envelope.content],
+        attachments: (envelope.attachments ?? []).map((item): StoredAttachment => ({
+          ...item,
+          id: randomUUID(),
+        })),
       };
       const metadata = {
         id: randomUUID(),
@@ -1075,7 +1180,7 @@ export class DialogsService {
         lastEditId: null,
         reactionVersion: 0,
         reactionSequence: 0,
-        encryptionVersion: 4,
+        encryptionVersion: 5,
         encryptionKeyId: this.crypto.active,
       };
 
@@ -1087,6 +1192,8 @@ export class DialogsService {
       if (!saved) {
         throw this.error.internal();
       }
+
+      await this.files.link(tx, saved.id, payload.attachments ?? []);
 
       await tx
         .update(dialogs)
@@ -1204,7 +1311,7 @@ export class DialogsService {
       ]);
       const metadata = {
         ...row,
-        encryptionVersion: 4,
+        encryptionVersion: 5,
         encryptionKeyId: this.crypto.active,
         reactionVersion: row.reactionVersion + 1,
         reactionSequence: dialogLastReactionSequence40 + 1,

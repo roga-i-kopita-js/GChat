@@ -189,6 +189,12 @@ export class DialogsCrypto implements OnModuleInit {
                 forward: envelope?.forward ?? null,
                 ...(row.encryptionVersion >= 4 ? { reply: envelope?.reply ?? null } : {}),
                 reaction_state: envelope?.reaction_state ?? [],
+                ...(row.encryptionVersion >= 5
+                  ? {
+                      parts: envelope?.parts ?? [content],
+                      attachments: envelope?.attachments ?? [],
+                    }
+                  : {}),
               }
             : content,
         ),
@@ -213,7 +219,7 @@ export class DialogsCrypto implements OnModuleInit {
 
     try {
       if (
-        ![1, 2, 3, 4].includes(row.encryptionVersion) ||
+        ![1, 2, 3, 4, 5].includes(row.encryptionVersion) ||
         (row.encryptionVersion < 3 && (row.reactionVersion !== 0 || row.reactionSequence !== 0)) ||
         (row.encryptionVersion === 1 &&
           (row.version !== 1 ||

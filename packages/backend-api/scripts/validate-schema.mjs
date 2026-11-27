@@ -53,11 +53,11 @@ export function validateSchema(schema) {
           (p) =>
             p.$ref ||
             !p.schema ||
-            !['path', 'query'].includes(p.in) ||
-            (p.style && p.style !== (p.in === 'path' ? 'simple' : 'form')) ||
+            !['path', 'query', 'header'].includes(p.in) ||
+            (p.style && p.style !== (p.in === 'query' ? 'form' : 'simple')) ||
             !['string', 'number', 'integer', 'boolean', 'array'].includes(p.schema.type) ||
             (p.schema.type === 'array' &&
-              (p.in === 'path' ||
+              (p.in !== 'query' ||
                 !['string', 'number', 'integer', 'boolean'].includes(p.schema.items?.type))),
         )
       ) {
@@ -76,8 +76,52 @@ export function validateSchema(schema) {
         }
       };
 
+      let multipart;
+
       if (operation.requestBody) {
-        requireJson(operation.requestBody.content);
+        const content = operation.requestBody.content;
+
+        requireJson(content);
+
+        if (
+          Object.keys(content).some(
+            (type) => !['application/json', 'multipart/form-data'].includes(type),
+          )
+        ) {
+          throw new Error(`Unsupported request media: ${id}`);
+        }
+
+        if (content['multipart/form-data']) {
+          const form = content['multipart/form-data'];
+          const properties = form.schema?.properties;
+
+          if (
+            form.schema?.type !== 'object' ||
+            !properties ||
+            Object.keys(properties).length === 0
+          ) {
+            throw new Error(`Unsupported multipart schema: ${id}`);
+          }
+
+          multipart = {};
+
+          for (const [name, property] of Object.entries(properties)) {
+            if (
+              form.encoding?.[name]?.contentType === 'application/json' &&
+              property.$ref?.startsWith('#/components/schemas/')
+            ) {
+              multipart[name] = { kind: 'json', type: property.$ref.split('/').at(-1) };
+            } else if (
+              property.type === 'array' &&
+              property.items?.type === 'string' &&
+              property.items?.format === 'binary'
+            ) {
+              multipart[name] = { kind: 'files' };
+            } else {
+              throw new Error(`Unsupported multipart field: ${id}/${name}`);
+            }
+          }
+        }
       }
 
       const success = Object.entries(operation.responses ?? {}).filter(([status]) =>
@@ -88,10 +132,24 @@ export function validateSchema(schema) {
         throw new Error(`Missing successful response: ${id}`);
       }
 
+      const responseKinds = new Set();
+
       for (const [, response] of success) {
         if (response.content) {
-          requireJson(response.content);
+          if (
+            response.content['application/octet-stream']?.schema?.format === 'binary' &&
+            Object.keys(response.content).length === 1
+          ) {
+            responseKinds.add('binary');
+          } else {
+            requireJson(response.content);
+            responseKinds.add('json');
+          }
         }
+      }
+
+      if (responseKinds.size > 1) {
+        throw new Error(`Mixed successful response media: ${id}`);
       }
 
       const security = operation.security ?? schema.security ?? [];
@@ -111,6 +169,8 @@ export function validateSchema(schema) {
         method,
         operation,
         parameters,
+        multipart,
+        binary: responseKinds.has('binary'),
         protected: security.length > 0 && !security.some((s) => Object.keys(s).length === 0),
       });
     }

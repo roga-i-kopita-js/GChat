@@ -1,6 +1,8 @@
 import type { MessageDto } from '../dialogs/dialogs.dto.js';
 import { dialogPushPayload } from './dialog-push.payload.js';
 const base: MessageDto = {
+  parts: [],
+  attachments: [],
   message_id: 'aaaaaaaa-1111-4111-8111-111111111111',
   dialog_id: 'bbbbbbbb-1111-4111-8111-111111111111',
   sender_id: 'cccccccc-1111-4111-8111-111111111111',
