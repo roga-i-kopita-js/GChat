@@ -71,7 +71,7 @@ fi
         shutil.copytree(self.release, work / "release")
         scripts = work / "deployment" / "gchat"
         scripts.mkdir(parents=True)
-        for name in ["prepare-dialog-keys.py", "apply-dialog-keys.py"]:
+        for name in ["prepare-dialog-keys.py", "apply-dialog-keys.py", "storage-config.py"]:
             shutil.copyfile(SOURCE / name, scripts / name)
         server = self.root / "server"
         server.mkdir()
@@ -105,15 +105,33 @@ for ((i=0; i<${#args[@]}-1; i++)); do cp "${args[i]}" "$destination"; done
         env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"],
                    SSH_HOST="test.invalid", SSH_PORT="22", SSH_USER="deploy",
                    SSH_KEY="fake-key", SSH_KNOWN_HOSTS="fake-host-key", INSTALL_ROOT=str(server),
-                   DIALOGS_ACTIVE_KEY_ID="test", DIALOGS_ENCRYPTION_KEYS=json.dumps(dialog_keys))
+                   DIALOGS_ACTIVE_KEY_ID="test", DIALOGS_ENCRYPTION_KEYS=json.dumps(dialog_keys),
+                   STORAGE_ENABLED="true", STORAGE_S3_BUCKET="gchat-test-bucket",
+                   STORAGE_S3_REGION="eu-north-1", STORAGE_NAMESPACE="prod",
+                   STORAGE_ACTIVE_KEY_ID="test-storage",
+                   STORAGE_ENCRYPTION_KEYS=json.dumps({"test-storage": base64.b64encode(bytes(range(32, 64))).decode()}),
+                   STORAGE_AWS_ACCESS_KEY_ID="fake-aws-key", STORAGE_AWS_SECRET_ACCESS_KEY="fake-aws-secret")
         command = ["bash", str(SOURCE / "deliver.sh")]
         first = subprocess.run(command, cwd=work, env=env, capture_output=True, text=True, timeout=20)
         self.assertEqual(first.returncode, 0, first.stderr)
         lines = backend_env.read_text().splitlines()
         self.assertEqual(lines[0], "# test configuration")
-        self.assertEqual(json.loads(lines[1].split("=", 1)[1].strip("'")), dialog_keys)
-        self.assertEqual(lines[2], "DIALOGS_ACTIVE_KEY_ID=test")
+        delivered = dict(line.split('=', 1) for line in lines if '=' in line)
+        self.assertEqual(json.loads(delivered['DIALOGS_ENCRYPTION_KEYS'].strip("'")), dialog_keys)
+        self.assertEqual(delivered['DIALOGS_ACTIVE_KEY_ID'].strip("'"), 'test')
         self.assertEqual(backend_env.stat().st_mode & 0o777, 0o600)
+        self.assertIn("STORAGE_ENABLED='true'", lines)
+        self.assertIn("STORAGE_NAMESPACE='prod'", lines)
+        self.assertIn("STORAGE_AWS_SECRET_ACCESS_KEY='fake-aws-secret'", lines)
+        self.assertNotIn('fake-aws-secret', first.stdout + first.stderr)
+        self.assertFalse(any(path.name == 'storage-config.json' for path in (server / 'incoming').rglob('*')))
+        for missing in ['STORAGE_S3_BUCKET', 'STORAGE_AWS_SECRET_ACCESS_KEY', 'STORAGE_ENCRYPTION_KEYS']:
+            invalid = dict(env, **{missing: ''})
+            before = backend_env.read_bytes()
+            rejected = subprocess.run(command, cwd=work, env=invalid, capture_output=True, text=True, timeout=20)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertEqual(backend_env.read_bytes(), before)
+            self.assertEqual((server / 'attempts').read_text().splitlines(), ['attempt'])
         (server / "fail").touch()
         second = subprocess.run(command, cwd=work, env=env, capture_output=True, text=True, timeout=20)
         self.assertNotEqual(second.returncode, 0)
@@ -204,6 +222,7 @@ case "$*" in
   "image inspect "*)
     if [[ "$*" == *".Id"* ]]; then echo "$TEST_IMAGE_ID"; else echo linux/amd64; fi ;;
   *"config --quiet"*) [[ "$FAILURE" != config ]] ;;
+  *"run --rm --no-deps app node"*) [[ "$FAILURE" != storage-config ]] ;;
   *"pg_dump"*) [[ "$FAILURE" != backup ]] && echo backup ;;
   *"run --rm --no-deps migrate"*) [[ "$FAILURE" != migrate ]] ;;
   *"up -d --no-deps --wait"*) [[ "$FAILURE" != ready ]] ;;
@@ -262,6 +281,14 @@ esac
         self.assertNotIn("stop app", trace)
         self.assertNotIn("run --rm --no-deps migrate", trace)
 
+    def test_storage_configuration_failure_leaves_app_running(self):
+        result, trace = self.run_deploy('storage-config')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('stop app', trace)
+        self.assertNotIn('run --rm --no-deps migrate', trace)
+        self.assertNotIn('up -d', trace)
+        self.assertIn('failed stage=config', (self.release / 'result').read_text())
+
     def test_backup_failure_leaves_app_running(self):
         result, trace = self.run_deploy("backup")
         self.assertNotEqual(result.returncode, 0)
@@ -296,6 +323,7 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("stop app", trace)
         self.assertNotIn("run --rm --no-deps migrate", trace)
+        self.assertIn("up -d --no-deps --wait", trace)
         self.assertEqual((self.root / "previous").resolve(), previous.resolve())
 
     def test_https_failure_restores_nginx_without_recording_release(self):

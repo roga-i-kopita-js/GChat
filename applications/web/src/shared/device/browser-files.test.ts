@@ -7,6 +7,39 @@ afterEach((): void => {
   vi.unstubAllGlobals();
 });
 describe('browser file references', (): void => {
+  it('reads the file selected by the user when the browser reports a stale read grant', async () => {
+    const file = new File(['attachment'], 'report.txt');
+    const getFile = vi.fn(async () => file);
+    const requestPermission = vi.fn();
+    const handle = {
+      kind: 'file',
+      name: file.name,
+      isSameEntry: async (other: unknown) => other === handle,
+      getFile,
+      queryPermission: async () => 'prompt',
+      requestPermission,
+    };
+
+    vi.stubGlobal('window', { showOpenFilePicker: async () => [handle] });
+    vi.stubGlobal('indexedDB', undefined);
+    const files = new BrowserFiles(() => {});
+    const picked = resultsSchemas['file.pick'].parse(
+      await files.execute('file.pick', { multiple: true, accept: [] }),
+    );
+    const fileId = picked.entries[0].ref.id;
+    const read = resultsSchemas['file.read'].parse(
+      await files.execute('file.read', { fileId, offset: 0, length: file.size }),
+    );
+
+    expect(atob(read.dataBase64)).toBe('attachment');
+    getFile.mockRejectedValueOnce(new DOMException('Revoked', 'NotAllowedError'));
+    await expect(
+      files.execute('file.read', { fileId, offset: 0, length: file.size }),
+    ).rejects.toMatchObject({
+      code: 'ACCESS_LOST',
+    });
+    expect(requestPermission).not.toHaveBeenCalled();
+  });
   it('reads bounded binary chunks and forgets access without deleting the selected file', async (): Promise<void> => {
     const file = new File([new Uint8Array(262145).fill(137)], 'fixture.bin');
     const handle = {

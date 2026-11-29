@@ -99,6 +99,27 @@
       "when": 1795726339886,
       "tag": "0013_dialog_attachments",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795897614878,
+      "tag": "0014_dialog_previews",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1795940486664,
+      "tag": "0015_video_previews",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1795947449452,
+      "tag": "0016_recorded_messages",
+      "breakpoints": true
     }
   ]
 }

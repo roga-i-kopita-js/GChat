@@ -111,3 +111,42 @@ for (const result of ['unknown', 'rejected'] as const) {
     expect(requests()).toBe(1);
   });
 }
+
+test('old unknown attempts can be removed locally without retrying or losing the next draft', async ({
+  page,
+}) => {
+  const { requests } = await setupDialogUi(page, { sendResult: 'unknown' });
+  const input = page.getByRole('textbox', { name: 'Сообщение', exact: true });
+  const text = 'Старая неотправленная попытка';
+
+  await input.fill(text);
+  await input.press('Shift+Enter');
+  const bubble = page.getByRole('log').locator('article').filter({ hasText: text });
+
+  await expect(
+    bubble.getByRole('button', { name: 'Убрать с устройства', exact: true }),
+  ).toBeVisible();
+  await input.fill('Новый черновик');
+  const remove = bubble.getByRole('button', { name: 'Убрать с устройства', exact: true });
+
+  await remove.click();
+  const confirmation = page.getByRole('dialog', { name: 'Убрать с устройства?', exact: true });
+
+  await expect(confirmation).toContainText('останется у участников');
+  await confirmation.getByRole('button', { name: 'Отмена', exact: true }).click();
+  await expect(confirmation).toHaveCount(0);
+  await expect(bubble).toBeVisible();
+  await expect(remove).toBeFocused();
+  await expect(input).toHaveValue('Новый черновик');
+  await remove.click();
+  await confirmation.getByRole('button', { name: 'Убрать', exact: true }).click();
+  await expect(confirmation).toHaveCount(0);
+  await expect(bubble).toHaveCount(0);
+  await expect(input).toHaveValue('Новый черновик');
+  await expect(input).toBeFocused();
+  expect(requests()).toBe(1);
+  await page.reload();
+  await expect(page.getByRole('log').getByText(text, { exact: true })).toHaveCount(0);
+  await expect(input).toHaveValue('Новый черновик');
+  expect(requests()).toBe(1);
+});

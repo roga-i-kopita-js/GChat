@@ -569,3 +569,222 @@ for (const viewport of [
     await page.screenshot({ path: info.outputPath('settings-large-text.png') });
   });
 }
+
+test('dialog composer restores a file and sends it with a caption on a narrow screen', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await setup(page);
+  const id = '00000000-0000-4000-8000-000000000020';
+  const dialog = {
+    dialog_id: id,
+    peer_id: annaId,
+    peer_display_name: anna.display_name,
+    created_at: new Date().toISOString(),
+    last_sequence: 0,
+    last_read_sequence: 0,
+    peer_last_read_sequence: 0,
+    last_message: null,
+    last_message_at: null,
+    has_unread_messages: false,
+  };
+  let stored: Record<string, unknown> | null = null;
+  let finishUpload: (() => void) | undefined;
+
+  await page.route('**/api/dialogs/**', async (route) => {
+    const path = new URL(route.request().url()).pathname.split('/').at(-1);
+
+    if (path === 'messages' && route.request().method() === 'POST') {
+      const req = route.request();
+      const response = new Response(new Uint8Array(req.postDataBuffer()!), {
+        headers: { 'Content-Type': req.headers()['content-type'] },
+      });
+      const form = await response.formData();
+      const { get } = form;
+      const input = JSON.parse(String(get.call(form, 'message')));
+
+      expect(input.parts).toEqual([
+        { kind: 'attachment', index: 0 },
+        { kind: 'text', text: 'К встрече' },
+      ]);
+      stored = {
+        message_id: '00000000-0000-4000-8000-000000000021',
+        dialog_id: id,
+        sender_id: adminId,
+        client_message_id: input.client_message_id,
+        created_at: dialog.created_at,
+        sequence: 1,
+        status: 'sent',
+        reply: null,
+        forward: null,
+        own_reaction_states: [],
+        reactions: [],
+        reaction_version: 0,
+        reaction_sequence: 0,
+        content: { kind: 'text', text: 'К встрече' },
+        parts: input.parts,
+        attachments: [{ id: annaId, name: 'заметки.txt', size: 5 }],
+      };
+
+      await new Promise<void>((resolve) => {
+        finishUpload = resolve;
+      });
+
+      return route.fulfill({ status: 201, json: { message: stored } });
+    }
+
+    if (path === id) {
+      return route.fulfill({ json: { dialog } });
+    }
+
+    if (path === 'permissions') {
+      return route.fulfill({ json: { dialogs: { can_send: true, can_read: true } } });
+    }
+
+    if (path === 'messages') {
+      return route.fulfill({ json: { messages: [], has_more: false } });
+    }
+
+    if (path === 'message-edits' || path === 'message-reactions') {
+      return route.fulfill({
+        json: { messages: [], has_more: false, next_edit_sequence: 0, next_reaction_sequence: 0 },
+      });
+    }
+
+    return route.fulfill({ json: {} });
+  });
+  await page.goto('/dialogs/' + id);
+  const attach = page.getByRole('button', { name: 'Прикрепить файлы' });
+  const caption = page.getByRole('textbox', { name: 'Сообщение' });
+
+  await caption.fill('К встрече');
+  await attach.click();
+  const sheet = page.getByRole('dialog', { name: 'Прикрепить', exact: true });
+
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByText('До 100 МБ вложений в одном сообщении')).toBeVisible();
+  await noOverflow(page);
+  await page.screenshot({ path: info.outputPath('attachment-picker-mobile.png') });
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(attach).toBeFocused();
+  await expect(caption).toHaveValue('К встрече');
+  await attach.click();
+  const chooser = page.waitForEvent('filechooser');
+
+  await page.getByRole('button', { name: 'Файлы', exact: true }).click();
+  const fileChooser = await chooser;
+  const { setFiles } = fileChooser;
+
+  const extraName = 'Отчёт с длинным названием для проверки переноса и удаления.pdf';
+
+  await setFiles.call(fileChooser, [
+    { name: 'заметки.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') },
+    { name: extraName, mimeType: 'application/pdf', buffer: Buffer.from('example') },
+  ]);
+  const selection = page.getByLabel('Части сообщения');
+
+  await expect(sheet).toHaveCount(0);
+  await expect(selection.getByText('Выбрано файлов: 2')).toBeVisible();
+  await expect(selection.getByText('12 Б / 100 МБ')).toBeVisible();
+  await expect(caption).toHaveAttribute('placeholder', 'Добавить подпись…');
+  await expect(caption).toHaveValue('К встрече');
+  await expect(caption).toBeFocused();
+  await expect(selection.getByRole('button', { name: 'Передвинуть часть 1 выше' })).toHaveCount(0);
+  await selection.getByRole('button', { name: 'Изменить порядок' }).click();
+  await selection.getByRole('button', { name: 'Передвинуть часть 2 выше' }).click();
+  await expect(selection.getByRole('listitem').first()).toContainText(extraName);
+  await selection.getByRole('button', { name: 'Изменить порядок' }).click();
+
+  for (const viewport of [
+    { width: 320, height: 640 },
+    { width: 390, height: 844 },
+    { width: 1280, height: 800 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await noOverflow(page);
+    await page.screenshot({
+      path: info.outputPath('attachment-selection-' + viewport.width + '.png'),
+    });
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '32px';
+  });
+  await noOverflow(page);
+  await expect(selection.getByRole('button', { name: 'Убрать все части' })).toBeInViewport();
+  await expect(caption).toBeInViewport();
+  expect(await caption.evaluate((element) => element.scrollHeight <= element.clientHeight)).toBe(
+    true,
+  );
+  await page.screenshot({ path: info.outputPath('attachment-selection-large-text.png') });
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '';
+  });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await selection.getByRole('button', { name: 'Убрать ' + extraName, exact: true }).click();
+  await expect(selection.getByText('Выбрано файлов: 1')).toBeVisible();
+  await expect(selection.getByText('5 Б / 100 МБ')).toBeVisible();
+  await expect(caption).toBeFocused();
+
+  // Reject adding too many files without losing the existing selection or caption.
+  await attach.click();
+  const tooManyChooser = page.waitForEvent('filechooser');
+
+  await sheet.getByRole('button', { name: 'Файлы', exact: true }).click();
+  const manyFiles = await tooManyChooser;
+  const { setFiles: selectMany } = manyFiles;
+
+  await selectMany.call(
+    manyFiles,
+    Array.from({ length: 10 }, (_, i) => ({
+      name: 'extra-' + i + '.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('x'),
+    })),
+  );
+  await expect(page.getByText('Можно прикрепить до 10 файлов.', { exact: true })).toBeVisible();
+  await expect(selection.getByText('Выбрано файлов: 1')).toBeVisible();
+  await expect(selection.getByText('заметки.txt')).toBeVisible();
+  await expect(caption).toHaveValue('К встрече');
+  await page.reload();
+  await expect(page.getByLabel('Части сообщения').getByText('заметки.txt')).toBeVisible();
+  await page.getByRole('textbox', { name: 'Сообщение' }).fill('К встрече');
+  await page.getByRole('button', { name: 'Отправить сообщение' }).click();
+  await expect(page.locator('.attachment-upload-state').getByRole('status')).toHaveText(
+    'Отправляется…',
+  );
+  await expect(page.locator('.attachment-pending-file')).toContainText('заметки.txt');
+  await expect(page.locator('.attachment-pending-file')).toContainText('5 Б');
+  await expect(page.getByRole('button', { name: 'Остановить ожидание' })).toBeVisible();
+  await expect(caption).toBeEmpty();
+  await caption.fill('Следующая подпись');
+  await page.screenshot({ path: info.outputPath('attachment-uploading-mobile.png') });
+  await expect.poll(() => !!finishUpload).toBe(true);
+  finishUpload!();
+  await expect(page.getByRole('button', { name: 'Скачать заметки.txt' })).toBeVisible();
+  await expect(page.getByText('К встрече', { exact: true })).toHaveCount(1);
+  await expect(caption).toHaveValue('Следующая подпись');
+  await noOverflow(page);
+
+  // Clearing a new selection keeps the next message's caption and returns focus.
+  await caption.fill('Следующая подпись');
+  await attach.click();
+  const lastChooser = page.waitForEvent('filechooser');
+
+  await sheet.getByRole('button', { name: 'Фото и видео', exact: true }).click();
+  const lastFile = await lastChooser;
+  const { setFiles: selectLast } = lastFile;
+
+  await selectLast.call(lastFile, {
+    name: 'ещё.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('next'),
+  });
+  await expect(selection.getByText('ещё.txt')).toBeVisible();
+  await selection.getByRole('button', { name: 'Убрать все части' }).click();
+  await expect(selection).toHaveCount(0);
+  await expect(caption).toHaveValue('Следующая подпись');
+  await expect(caption).toBeFocused();
+});

@@ -268,6 +268,37 @@ describe('reply encryption v4', () => {
 });
 
 describe('Attachment envelope v5', (): void => {
+  it('writes presentation only in v6 while preserving the authenticated legacy parser', (): void => {
+    const { crypto, row } = setup();
+    const metadata = { ...row, encryptionVersion: 6 };
+    const content = { kind: 'text' as const, text: 'Голосовое сообщение' };
+    const envelope = {
+      content,
+      forward: null,
+      reply: null,
+      reaction_state: [],
+      parts: [{ kind: 'attachment' as const, index: 0, presentation: 'voice' as const }],
+      attachments: [
+        {
+          id: randomUUID(),
+          name: 'voice.webm',
+          size: 42,
+          file_id: randomUUID(),
+          manifest_id: randomUUID(),
+        },
+      ],
+    };
+    const saved = { ...metadata, ...crypto.encrypt(metadata, content, envelope) };
+
+    expect(crypto.decryptEnvelope(saved)).toEqual(envelope);
+    expect(() => crypto.decryptEnvelope({ ...saved, encryptionVersion: 5 })).toThrow();
+    const legacy = { ...row, encryptionVersion: 5 };
+
+    expect(() =>
+      crypto.decryptEnvelope({ ...legacy, ...crypto.encrypt(legacy, content, envelope) }),
+    ).toThrow();
+  });
+
   it('authenticates original references, parts and metadata and keeps them across reactions', (): void => {
     const { crypto, row } = setup();
     const metadata = { ...row, encryptionVersion: 5 };

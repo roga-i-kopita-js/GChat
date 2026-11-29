@@ -80,9 +80,14 @@ dc run --rm --no-deps app node --input-type=module -e '
   import { validateEnvironment } from "./dist/config/environment.js";
   import { PushClient } from "./dist/push/push.client.js";
   try {
-    new PushClient(new ConfigService(validateEnvironment(process.env)));
+    const config = new ConfigService(validateEnvironment(process.env));
+    new PushClient(config);
+    if (process.env.STORAGE_ENABLED !== undefined && process.env.STORAGE_ENABLED !== "false") {
+      const { parseStorageConfig } = await import("./dist/storage/storage.config.js");
+      parseStorageConfig(config);
+    }
   } catch {
-    console.error("Backend configuration validation failed; inspect server settings and APNs key if enabled");
+    console.error("Backend configuration validation failed; inspect server settings, Storage and APNs if enabled");
     process.exit(1);
   }
 '
@@ -121,12 +126,10 @@ if [[ "$ALREADY_CURRENT" == false ]]; then
   STOPPED=true
   # Background server execution and this lock survive a disconnected Actions SSH session.
   dc run --rm --no-deps migrate
-  STAGE=start
-  dc up -d --no-deps --wait --wait-timeout "$TIMEOUT" app
-else
-  STAGE=readiness
-  dc exec -T app node -e "fetch('http://127.0.0.1:3000/ready',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 fi
+# Compose also applies changed env_file values when redeploying the current image.
+STAGE=start
+dc up -d --no-deps --wait --wait-timeout "$TIMEOUT" app
 STAGE=nginx
 NGINX_CHANGED=true
 sudo -n install -m 644 "$RELEASE/nginx.conf" "$NGINX_TARGET"

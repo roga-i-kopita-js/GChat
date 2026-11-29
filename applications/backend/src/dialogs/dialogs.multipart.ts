@@ -412,7 +412,7 @@ export class DialogsMultipart implements NestInterceptor {
         parts,
         ...(input.reply_to ? { reply_to: input.reply_to } : {}),
       };
-      await this.files.stage(upload, files, cancellation.signal);
+      await this.files.stage(upload, files, cancellation.signal, parts);
 
       if (failed) {
         throw failed;

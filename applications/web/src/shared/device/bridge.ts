@@ -73,6 +73,14 @@ export class CommandBridge implements DeviceBridge {
         if (this.browser) {
           result = await this.browser.execute(request.command, parsed.data);
         } else {
+          if (
+            request.command === 'file.pick' &&
+            'access' in parsed.data &&
+            parsed.data.access === 'import'
+          ) {
+            throw new DeviceError('UNSUPPORTED');
+          }
+
           const state = nativeRuntime.getSnapshot();
 
           if (state.phase !== 'ready' || !nativeRuntime.getToken()) {

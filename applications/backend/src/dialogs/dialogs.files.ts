@@ -24,6 +24,7 @@ import {
   FILE_BLOCK_BYTES,
   type FileManifest,
   manifestValue,
+  type MessagePart,
   safeFileName,
   type StoredAttachment,
 } from './dialogs.parts.js';
@@ -212,7 +213,12 @@ export class DialogsFiles implements OnModuleInit, OnModuleDestroy {
       );
   }
 
-  async stage(upload: PreparedUpload, files: IncomingFile[], signal?: AbortSignal): Promise<void> {
+  async stage(
+    upload: PreparedUpload,
+    files: IncomingFile[],
+    signal?: AbortSignal,
+    parts?: MessagePart[],
+  ): Promise<void> {
     upload.fileCount = files.length;
 
     if (upload.repeat) {
@@ -220,7 +226,18 @@ export class DialogsFiles implements OnModuleInit, OnModuleDestroy {
     }
 
     const manifests = files.map(
-      (file): { attachment: StoredAttachment; manifest: FileManifest; body: Buffer } => {
+      (file, index): { attachment: StoredAttachment; manifest: FileManifest; body: Buffer } => {
+        const part = parts?.find((value) => value.kind === 'attachment' && value.index === index);
+        const presentation = part?.kind === 'attachment' ? part.presentation : undefined;
+
+        if (
+          presentation &&
+          (file.buffer.length === 0 ||
+            file.buffer.length > (presentation === 'voice' ? 16777216 : 33554432))
+        ) {
+          throw this.error.validation();
+        }
+
         const file_id = randomUUID();
         const blocks: FileManifest['blocks'] = [];
 
@@ -240,11 +257,12 @@ export class DialogsFiles implements OnModuleInit, OnModuleDestroy {
             manifest_id: randomUUID(),
           },
           manifest: {
-            version: 1,
+            version: presentation ? 2 : 1,
             file_id,
             size: file.buffer.length,
             block_size: FILE_BLOCK_BYTES,
             blocks,
+            ...(presentation ? { presentation } : {}),
           },
           body: file.buffer,
         };
@@ -458,7 +476,7 @@ export class DialogsFiles implements OnModuleInit, OnModuleDestroy {
       let manifest: FileManifest;
 
       try {
-        manifest = manifestValue(manifestBody, item);
+        manifest = manifestValue(manifestBody, item, item.presentation ?? null);
       } finally {
         const { fill } = manifestBody;
 

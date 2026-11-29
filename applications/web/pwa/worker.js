@@ -95,6 +95,10 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  if (serveAttachmentMedia(event)) {
+    return;
+  }
+
   const request = event.request;
 
   if (request.method !== 'GET') {

@@ -21,6 +21,7 @@ import { deviceFailure } from './failure';
 interface Recording {
   recorder: MediaRecorder;
   result: Promise<FileRef>;
+  audio: boolean;
   stop(): void;
 }
 interface Source {
@@ -71,6 +72,7 @@ export class BrowserCamera implements CameraService {
     private readonly signal: () => AbortSignal,
     private readonly selectedCall: () => string | null,
     private readonly authenticated: () => boolean,
+    private readonly hasCall: () => boolean = (): boolean => !!selectedCall(),
   ) {}
 
   private set(patch: Partial<CameraState>): void {
@@ -187,20 +189,35 @@ export class BrowserCamera implements CameraService {
       throw new DeviceError('UNSUPPORTED');
     }
 
-    if (!navigator.mediaDevices.getSupportedConstraints().facingMode) {
+    if (
+      facing !== CameraFacing.Default &&
+      !navigator.mediaDevices.getSupportedConstraints().facingMode
+    ) {
       throw new DeviceError('DEVICE_UNAVAILABLE');
     }
 
     const epoch = this.epoch;
-    const captured = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: {
-        facingMode: { exact: facing === CameraFacing.Front ? 'user' : 'environment' },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-        frameRate: { ideal: 30 },
-      },
-    });
+    let captured: MediaStream;
+
+    try {
+      captured = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          ...(facing === CameraFacing.Default
+            ? {}
+            : { facingMode: { exact: facing === CameraFacing.Front ? 'user' : 'environment' } }),
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          frameRate: { ideal: 30 },
+        },
+      });
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === 'NotFoundError') {
+        throw new DeviceError('DEVICE_UNAVAILABLE');
+      }
+
+      throw cause;
+    }
 
     if (epoch !== this.epoch || this.source !== source) {
       const { getTracks: capturedGetTracks } = captured;
@@ -228,6 +245,7 @@ export class BrowserCamera implements CameraService {
     const actual = track.getSettings();
 
     if (
+      facing !== CameraFacing.Default &&
       actual.facingMode &&
       actual.facingMode !== (facing === CameraFacing.Front ? 'user' : 'environment')
     ) {
@@ -469,7 +487,16 @@ export class BrowserCamera implements CameraService {
       takePhoto: async (callOptions): Promise<FileRef> => {
         valid(callOptions);
 
-        return cancellable((): Promise<FileRef> => this.photo(current), callOptions, context);
+        const signal = AbortSignal.any([
+          context,
+          ...(callOptions?.signal ? [callOptions.signal] : []),
+        ]);
+
+        return cancellable(
+          (): Promise<FileRef> => this.photo(current, signal),
+          callOptions,
+          context,
+        );
       },
       startRecording: async (callOptions): Promise<RecordingSession> => {
         valid(callOptions);
@@ -491,7 +518,7 @@ export class BrowserCamera implements CameraService {
     };
   }
 
-  private async photo(source: Source): Promise<FileRef> {
+  private async photo(source: Source, signal: AbortSignal): Promise<FileRef> {
     if (this.source !== source || this.state.getSnapshot().status !== 'streaming') {
       throw new DeviceError('INVALID_STATE');
     }
@@ -534,33 +561,103 @@ export class BrowserCamera implements CameraService {
         ),
       );
 
-      if (this.source !== source) {
+      if (this.source !== source || signal.aborted) {
         throw new DeviceError('CANCELLED');
       }
 
-      return await this.store.photo(blob);
+      const file = await this.store.photo(blob);
+
+      if (this.source !== source || signal.aborted) {
+        await this.store.discard(file);
+
+        throw new DeviceError('CANCELLED');
+      }
+
+      return file;
     } finally {
       video.pause();
       video.srcObject = null;
     }
   }
 
-  private async record(source: Source, options?: CallOptions): Promise<RecordingSession> {
+  private async record(
+    source: Source,
+    options?: CallOptions & { audio?: boolean },
+  ): Promise<RecordingSession> {
     if (source.recording || source.recordingStarting || source.opening) {
       throw new DeviceError('BUSY');
     }
 
+    this.guard(options);
+
+    if (this.source !== source || this.state.getSnapshot().status !== 'streaming') {
+      throw new DeviceError('INVALID_STATE');
+    }
+
+    if (options?.audio && this.hasCall()) {
+      throw new DeviceError('BUSY');
+    }
+
     source.recordingStarting = true;
+    let microphone: MediaStream | undefined;
+    let started = false;
+    const context = this.signal();
+    const releaseMicrophone = (): void => {
+      for (const track of microphone?.getTracks() ?? []) {
+        track.stop();
+      }
+    };
+    const valid = (): void => {
+      this.guard(options);
+
+      if (context.aborted || this.source !== source) {
+        throw new DeviceError('CANCELLED');
+      }
+
+      if (options?.audio && this.hasCall()) {
+        throw new DeviceError('BUSY');
+      }
+
+      if (
+        microphone &&
+        !microphone.getAudioTracks().some((track): boolean => track.readyState === 'live')
+      ) {
+        throw new DeviceError('DEVICE_UNAVAILABLE');
+      }
+    };
 
     try {
       if (typeof MediaRecorder === 'undefined') {
         throw new DeviceError('UNSUPPORTED');
       }
 
-      const type = ['video/mp4;codecs=avc1.42E01E', 'video/webm;codecs=vp8', 'video/webm'].find(
-        (value): boolean => MediaRecorder.isTypeSupported(value),
-      );
-      const recorder = new MediaRecorder(source.stream, type ? { mimeType: type } : undefined);
+      if (options?.audio) {
+        microphone = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        valid();
+
+        if (!microphone.getAudioTracks().some((track): boolean => track.readyState === 'live')) {
+          throw new DeviceError('DEVICE_UNAVAILABLE');
+        }
+      }
+
+      const types = options?.audio
+        ? [
+            'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+            'video/webm;codecs=vp8,opus',
+            'video/mp4',
+            'video/webm',
+          ]
+        : ['video/mp4;codecs=avc1.42E01E', 'video/webm;codecs=vp8', 'video/webm'];
+      const type = types.find((value): boolean => MediaRecorder.isTypeSupported(value));
+
+      if (options?.audio && !type) {
+        throw new DeviceError('UNSUPPORTED');
+      }
+
+      const stream = microphone
+        ? new MediaStream([...source.stream.getVideoTracks(), ...microphone.getAudioTracks()])
+        : source.stream;
+      const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
       const mime = recorder.mimeType || type || 'video/webm';
       let extension;
 
@@ -574,12 +671,14 @@ export class BrowserCamera implements CameraService {
 
       const staged = await this.store.begin(extension, mime);
 
-      if (this.source !== source || options?.signal?.aborted) {
-        const { abort: stagedAbort } = staged;
+      try {
+        valid();
+      } catch (cause) {
+        const { abort } = staged;
 
-        await stagedAbort.bind(staged)();
+        await abort.call(staged);
 
-        throw new DeviceError('CANCELLED');
+        throw cause;
       }
 
       let resolve!: (file: FileRef) => void;
@@ -612,11 +711,17 @@ export class BrowserCamera implements CameraService {
         if (recorder.state !== 'inactive') {
           recorder.stop();
         }
+
+        releaseMicrophone();
       };
       const fail = (cause: unknown): void => {
         failed = cause;
         stop();
       };
+
+      for (const track of microphone?.getAudioTracks() ?? []) {
+        track.addEventListener('ended', stop, { once: true });
+      }
 
       recorder.addEventListener('dataavailable', (event): void => {
         if (!event.data.size) {
@@ -657,6 +762,9 @@ export class BrowserCamera implements CameraService {
         'stop',
         (): void => {
           clearTimeout(timer);
+          releaseMicrophone();
+          options?.signal?.removeEventListener('abort', stop);
+          context.removeEventListener('abort', stop);
           void (async () => {
             try {
               await queue;
@@ -681,7 +789,13 @@ export class BrowserCamera implements CameraService {
               const { abort: stagedAbort3 } = staged;
 
               await stagedAbort3.bind(staged)();
-              reject(deviceFailure(cause, 'camera', 'record'));
+              const error = deviceFailure(cause, 'camera', 'record');
+
+              this.events.emit(CameraEvent.Error, {
+                revision: this.state.getSnapshot().revision,
+                error,
+              });
+              reject(error);
             } finally {
               if (source.recording?.recorder === recorder) {
                 source.recording = null;
@@ -695,10 +809,13 @@ export class BrowserCamera implements CameraService {
         },
         { once: true },
       );
-      source.recording = { recorder, result, stop };
+      source.recording = { recorder, result, stop, audio: !!options?.audio };
 
       try {
         recorder.start(1000);
+        started = true;
+        options?.signal?.addEventListener('abort', stop, { once: true });
+        context.addEventListener('abort', stop, { once: true });
         this.set({ recording: 'recording' });
         timer = setTimeout(stop, 5 * 60 * 1000);
       } catch (cause) {
@@ -721,8 +838,14 @@ export class BrowserCamera implements CameraService {
           return cancellable((): Promise<FileRef> => result, callOptions);
         },
       };
+    } catch (cause) {
+      throw deviceFailure(cause, 'camera', 'startRecording');
     } finally {
       source.recordingStarting = false;
+
+      if (!started) {
+        releaseMicrophone();
+      }
     }
   }
 
@@ -747,6 +870,24 @@ export class BrowserCamera implements CameraService {
       this.preview.delete(video);
       video.pause();
       video.srcObject = null;
+    };
+  }
+
+  /** Adapter-only reservation; the public device API continues to expose opaque refs. */
+  reserveRecording(source: CameraStreamRef): { stream: MediaStream; release(): void } {
+    const current = this.source;
+
+    if (!current || current.id !== source.id || current.recording || current.recordingStarting) {
+      throw new DeviceError('BUSY');
+    }
+
+    current.recordingStarting = true;
+
+    return {
+      stream: current.stream,
+      release: () => {
+        current.recordingStarting = false;
+      },
     };
   }
 
@@ -818,6 +959,14 @@ export class BrowserCamera implements CameraService {
   }
 
   callChanged(): void {
+    if (this.source?.recording?.audio && this.hasCall()) {
+      this.source.recording.stop();
+      this.events.emit(CameraEvent.StreamInterrupted, {
+        revision: this.state.getSnapshot().revision,
+        reason: 'resourceBusy',
+      });
+    }
+
     if (this.source?.call && this.source.call !== this.selectedCall()) {
       void this.close();
     }

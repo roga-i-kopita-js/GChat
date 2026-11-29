@@ -87,6 +87,7 @@ jobs:
           pnpm --filter @gchat/web typecheck
           pnpm --filter @gchat/web test
           pnpm docs:check
+          python3 deployment/gchat/test-dialog-keys.py
           python3 -m unittest discover -s deployment/gchat/tests -p 'test_*.py'
           for script in deployment/gchat/*.sh; do bash -n "$script"; done
       - name: Check production PWA in Chromium
@@ -126,5 +127,9 @@ jobs:
       version: ${{ needs.release.outputs.version }}
     secrets:
       DIALOGS_ENCRYPTION_KEYS: ${{ secrets.DIALOGS_ENCRYPTION_KEYS }}
+      STORAGE_AWS_ACCESS_KEY_ID: ${{ secrets.STORAGE_AWS_ACCESS_KEY_ID }}
+      STORAGE_AWS_SECRET_ACCESS_KEY: ${{ secrets.STORAGE_AWS_SECRET_ACCESS_KEY }}
+      STORAGE_AWS_SESSION_TOKEN: ${{ secrets.STORAGE_AWS_SESSION_TOKEN }}
+      STORAGE_ENCRYPTION_KEYS: ${{ secrets.STORAGE_ENCRYPTION_KEYS }}
       GCHAT_SSH_KEY: ${{ secrets.GCHAT_SSH_KEY }}
       GCHAT_SSH_KNOWN_HOSTS: ${{ secrets.GCHAT_SSH_KNOWN_HOSTS }}

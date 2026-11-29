@@ -66,6 +66,12 @@ pnpm --filter @gchat/backend admin:create --display-name "Администрат
 
 Интеграционный тест Storage включается через `STORAGE_INTEGRATION_DATABASE_URL`: используется отдельная случайная PostgreSQL-база и подменённый S3, рабочие бакеты не затрагиваются. Тестовому PostgreSQL-пользователю нужны права создавать и удалять БД. Запуск: `pnpm --filter @gchat/backend test --watchman=false --runTestsByPath test/storage.integration.spec.ts`. Реальная доступность AWS проверяется отдельно по контракту.
 
+## Видеопревью MP4
+
+[Постеры и авторизованное воспроизведение](../../docs/backend/modules/dialogs/attachments-video.md) используют FFmpeg/FFprobe 9.x и существующий Storage. Установите инструменты до запуска backend; пути задаются FFMPEG_PATH/FFPROBE_PATH (по умолчанию ffmpeg/ffprobe из PATH). Примените миграцию 0015. Для [голосовых и видеокружочков](../../docs/backend/modules/dialogs/recorded-messages.md) затем применяется 0016: envelope v6, processor v3, производные MP3/MP4. Нужна сборка FFmpeg с libmp3lame, libx264 и AAC. Старые unsupported-вложения проходят один новый цикл классификации. Для изолированной проверки настоящих инструментов после build: `pnpm --filter @gchat/backend exec node --test test/dialogs-video-worker.test.mjs`; пути можно передать теми же переменными. Синтетические файлы этой проверки не используют пользовательские данные/S3.
+
+Проверка очереди и HTTP для MP4 включается флагом `GCHAT_VIDEO_TESTS=true` в `test/dialogs.integration.spec.ts` вместе с `DIALOGS_INTEGRATION_DATABASE_URL` и `DIALOGS_INTEGRATION_REDIS_URL`. Тест создаёт отдельную случайную БД и префикс Redis, использует подменённый S3 и удаляет только свои данные. Требуются установленные FFmpeg/FFprobe и право создавать/удалять тестовые БД.
+
 ## DirectCalls, WSS и APNs
 
 Backend содержит Devices, DirectCalls, Signaling и Push. Для браузерного клиента также реализованы `GET /groups`, `GET /groups/:group_id/members` и `POST /auth/ws-ticket`. Точный браузерный origin включается в `SIGNALING_BROWSER_ORIGINS`; пустой список запрещает выдачу/погашение билетов. [Запуск веб-клиента и изолированного стенда](../web/README.md). Перед запуском примените миграции и заполните параметры TURN и APNs из `.env.example`. TURN должен быть отдельным coturn GChat с совпадающим shared secret; backend выдаёт временные credentials, аудио не обрабатывает. Приватный ключ APNs храните вне репозитория. Без обязательной конфигурации backend не запускается. TLS для `/ws` завершает reverse proxy; локальный сервер принимает WS по HTTP-порту приложения.
@@ -178,3 +184,5 @@ docker compose --env-file applications/backend/.env -f applications/backend/dock
 [Принятый контракт истории](../../docs/backend/modules/direct-calls/history-api.md) описывает REST-чтение завершённых звонков и бессрочное хранение отдельно от технических записей. Перед запуском новой версии требуется штатная миграция; порядок остановки, backfill и ограничения отката приведены в контракте. API и SDK реализованы, клиентский экран подключается отдельно.
 
 Интеграционные проверки истории входят в `test/direct-calls.integration.spec.ts` и `test/call-history-migration.integration.spec.ts`, используют тестовые переменные CALLS и создают собственные временные БД и ключи. Команды общих проверок — выше.
+
+Проверка нормализации голосовых/кружочков после build: `pnpm --filter @gchat/backend exec node --test test/dialogs-recorded-worker.test.mjs`. Те же пути инструментов и `GCHAT_VIDEO_TESTS=true` включают их HTTP/очередь в описанном выше интеграционном наборе. Оригиналы не меняются; производные зашифрованы по [контракту записей](../../docs/backend/modules/dialogs/recorded-messages.md).

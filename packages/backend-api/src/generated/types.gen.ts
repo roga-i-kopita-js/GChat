@@ -94,6 +94,85 @@ export type AdminEmptyDto = {
   [key: string]: unknown;
 };
 
+export type AttachmentMediaDto = {
+  kind: 'file' | 'image' | 'pdf' | 'video' | 'audio';
+  state: 'processing' | 'ready' | 'failed' | 'unsupported';
+  duration?: number;
+  playable?: boolean;
+  playback_size?: number;
+  playback_type?: 'audio/mpeg' | 'video/mp4';
+  waveform?: [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  width?: number;
+  height?: number;
+  thumbnail_size?: number;
+  display_size?: number;
+};
+
 export type CreateDialogDto = {
   peer_id: string;
 };
@@ -114,6 +193,7 @@ export type StickerContentDto = {
 };
 
 export type AttachmentPartDto = {
+  presentation?: 'voice' | 'video_note';
   kind: 'attachment';
   index: number;
 };
@@ -726,6 +806,104 @@ export type AdminEnableUserResponses = {
 
 export type AdminEnableUserResponse = AdminEnableUserResponses[keyof AdminEnableUserResponses];
 
+export type DialogsAttachmentMediaData = {
+  body?: never;
+  path: {
+    dialog_id: string;
+    message_id: string;
+    attachment_id: string;
+  };
+  query?: never;
+  url: '/dialogs/{dialog_id}/messages/{message_id}/attachments/{attachment_id}/media';
+};
+
+export type DialogsAttachmentMediaErrors = {
+  400: ErrorResponseDto;
+  401: ErrorResponseDto;
+  403: ErrorResponseDto;
+  404: ErrorResponseDto;
+  416: ErrorResponseDto;
+  429: ErrorResponseDto;
+  500: ErrorResponseDto;
+  503: ErrorResponseDto;
+};
+
+export type DialogsAttachmentMediaError =
+  DialogsAttachmentMediaErrors[keyof DialogsAttachmentMediaErrors];
+
+export type DialogsAttachmentMediaResponses = {
+  200: AttachmentMediaDto;
+};
+
+export type DialogsAttachmentMediaResponse =
+  DialogsAttachmentMediaResponses[keyof DialogsAttachmentMediaResponses];
+
+export type DialogsAttachmentPreviewData = {
+  body?: never;
+  path: {
+    dialog_id: string;
+    message_id: string;
+    attachment_id: string;
+  };
+  query?: never;
+  url: '/dialogs/{dialog_id}/messages/{message_id}/attachments/{attachment_id}/preview';
+};
+
+export type DialogsAttachmentPreviewErrors = {
+  400: ErrorResponseDto;
+  401: ErrorResponseDto;
+  403: ErrorResponseDto;
+  404: ErrorResponseDto;
+  409: ErrorResponseDto;
+  416: ErrorResponseDto;
+  429: ErrorResponseDto;
+  500: ErrorResponseDto;
+  503: ErrorResponseDto;
+};
+
+export type DialogsAttachmentPreviewError =
+  DialogsAttachmentPreviewErrors[keyof DialogsAttachmentPreviewErrors];
+
+export type DialogsAttachmentPreviewResponses = {
+  200: Blob | File;
+};
+
+export type DialogsAttachmentPreviewResponse =
+  DialogsAttachmentPreviewResponses[keyof DialogsAttachmentPreviewResponses];
+
+export type DialogsAttachmentDisplayData = {
+  body?: never;
+  path: {
+    dialog_id: string;
+    message_id: string;
+    attachment_id: string;
+  };
+  query?: never;
+  url: '/dialogs/{dialog_id}/messages/{message_id}/attachments/{attachment_id}/display';
+};
+
+export type DialogsAttachmentDisplayErrors = {
+  400: ErrorResponseDto;
+  401: ErrorResponseDto;
+  403: ErrorResponseDto;
+  404: ErrorResponseDto;
+  409: ErrorResponseDto;
+  416: ErrorResponseDto;
+  429: ErrorResponseDto;
+  500: ErrorResponseDto;
+  503: ErrorResponseDto;
+};
+
+export type DialogsAttachmentDisplayError =
+  DialogsAttachmentDisplayErrors[keyof DialogsAttachmentDisplayErrors];
+
+export type DialogsAttachmentDisplayResponses = {
+  200: Blob | File;
+};
+
+export type DialogsAttachmentDisplayResponse =
+  DialogsAttachmentDisplayResponses[keyof DialogsAttachmentDisplayResponses];
+
 export type DialogsAttachmentDownloadData = {
   body?: never;
   headers?: {
@@ -762,6 +940,44 @@ export type DialogsAttachmentDownloadResponses = {
 
 export type DialogsAttachmentDownloadResponse =
   DialogsAttachmentDownloadResponses[keyof DialogsAttachmentDownloadResponses];
+
+export type DialogsAttachmentPlaybackData = {
+  body?: never;
+  headers?: {
+    'If-Range'?: string;
+    Range?: string;
+  };
+  path: {
+    dialog_id: string;
+    message_id: string;
+    attachment_id: string;
+  };
+  query?: never;
+  url: '/dialogs/{dialog_id}/messages/{message_id}/attachments/{attachment_id}/playback';
+};
+
+export type DialogsAttachmentPlaybackErrors = {
+  400: ErrorResponseDto;
+  401: ErrorResponseDto;
+  403: ErrorResponseDto;
+  404: ErrorResponseDto;
+  409: ErrorResponseDto;
+  416: ErrorResponseDto;
+  429: ErrorResponseDto;
+  500: ErrorResponseDto;
+  503: ErrorResponseDto;
+};
+
+export type DialogsAttachmentPlaybackError =
+  DialogsAttachmentPlaybackErrors[keyof DialogsAttachmentPlaybackErrors];
+
+export type DialogsAttachmentPlaybackResponses = {
+  200: Blob | File;
+  206: Blob | File;
+};
+
+export type DialogsAttachmentPlaybackResponse =
+  DialogsAttachmentPlaybackResponses[keyof DialogsAttachmentPlaybackResponses];
 
 export type DialogsListData = {
   body?: never;

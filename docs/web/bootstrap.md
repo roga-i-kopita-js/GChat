@@ -18,7 +18,7 @@ tests:
 
 Начальная загрузка страниц диалогов запускается React Router loaders по [контракту потока данных](data-flow.md). Общий bootstrap доступен loader до React-рендера, один на экземпляр device и scope; Provider подписывается на этот же bootstrap. Его создание не ждёт монтирования страницы и не создаёт новый транспорт. Открытие storage и runtime сохраняет существующие browser/native binding, epoch и правила смены сессии.
 
-Ответы на сообщения, формат reply и обновление Web storage v4 определены в [принятом контракте ответов](../backend/modules/dialogs/message-replies.md).
+Ответы на сообщения, формат reply и обновление Web storage v4 определены в [принятом контракте ответов](../backend/modules/dialogs/message-replies.md). Версия 5 браузерного кеша сохраняет состав сообщения и ссылки черновика и очереди по [контракту вложений](dialog-attachments.md).
 
 ## Что уже существует
 

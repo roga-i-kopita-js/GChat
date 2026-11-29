@@ -73,7 +73,10 @@ export function pwaPlugin(server: boolean): Plugin {
         `${base}favicon.ico`,
         `${base}site.webmanifest`,
       );
-      const worker = readFileSync(resolve(directory, 'worker.js'), 'utf8');
+      const worker =
+        readFileSync(resolve(directory, 'media.js'), 'utf8') +
+        '\n' +
+        readFileSync(resolve(directory, 'worker.js'), 'utf8');
       const manifestSource = JSON.stringify(manifest);
       const version = createHash('sha256')
         .update(JSON.stringify(bundle))

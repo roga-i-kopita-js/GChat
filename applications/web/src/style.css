@@ -1335,6 +1335,9 @@ button svg {
   .app-shell {
     --app-safe-area-bottom: 0px;
   }
+  .app-shell:not(.app-shell-native) {
+    padding-bottom: var(--ui-pwa-bottom-padding);
+  }
 }
 .app-shell-without-navigation {
   --app-content-safe-area-bottom: var(--app-safe-area-bottom);

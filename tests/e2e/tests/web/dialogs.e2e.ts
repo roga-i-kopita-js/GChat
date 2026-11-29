@@ -1,8 +1,30 @@
 import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 
 import { expect, test } from '@playwright/test';
 
 import { login } from '../../fixtures/web/actions';
+
+test('imports an attachment from disk and restores the draft after reload', async ({ page }) => {
+  await login(page, 'maxim');
+  await page.getByRole('button', { name: 'Написать: Елена Соколова' }).click();
+  await page.getByRole('button', { name: 'Прикрепить файлы' }).click();
+  const chooser = page.waitForEvent('filechooser');
+
+  await page.getByRole('button', { name: 'Фото и видео', exact: true }).click();
+  const dialog = await chooser;
+  const { setFiles } = dialog;
+  const path = fileURLToPath(
+    new URL('../../../../applications/web/tests/attachment-seek.mp4', import.meta.url),
+  );
+
+  await setFiles.call(dialog, path);
+  const attachment = page.getByLabel('Части сообщения').getByText('attachment-seek.mp4');
+
+  await expect(attachment).toBeVisible();
+  await page.reload();
+  await expect(attachment).toBeVisible();
+});
 
 test('dialog loader replaces the old runtime when the authenticated session changes', async ({
   page,

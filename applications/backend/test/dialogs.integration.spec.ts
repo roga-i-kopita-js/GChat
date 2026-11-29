@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
@@ -10,6 +11,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import pg from 'pg';
 import { createClient } from 'redis';
+import sharp from 'sharp';
 import request from 'supertest';
 
 import { AuthCrypto } from '../src/auth/auth.crypto.js';
@@ -27,8 +29,10 @@ import { DialogsController } from '../src/dialogs/dialogs.controller.js';
 import { DialogsCrypto } from '../src/dialogs/dialogs.crypto.js';
 import { type DialogNotice, DialogsEvents } from '../src/dialogs/dialogs.events.js';
 import { DialogsFiles } from '../src/dialogs/dialogs.files.js';
+import { renderImage } from '../src/dialogs/dialogs.image-worker.js';
 import { dialogRateScript, DialogsLimits } from '../src/dialogs/dialogs.limits.js';
 import { DialogsMultipart } from '../src/dialogs/dialogs.multipart.js';
+import { DialogsPreviews } from '../src/dialogs/dialogs.previews.js';
 import { DialogsService } from '../src/dialogs/dialogs.service.js';
 import { DialogsAttachmentController } from '../src/dialogs/dialogs-attachment.controller.js';
 import { ErrorModule } from '../src/error/error.module.js';
@@ -66,6 +70,7 @@ integration('Dialogs with isolated PostgreSQL, Redis and real HTTP guard', (): v
   let config: ConfigService;
   let limits: DialogsLimits;
   let files: DialogsFiles;
+  let previews: DialogsPreviews;
   let fileCore: StorageCore;
   let fileTransport: MemoryStorageTransport;
   let app: NestExpressApplication;
@@ -139,6 +144,30 @@ integration('Dialogs with isolated PostgreSQL, Redis and real HTTP guard', (): v
       error,
       new LoggerService(),
     );
+    previews = new DialogsPreviews(
+      database,
+      new StorageService(fileCore, 'dialogs', 4194304),
+      new ConfigService({ STORAGE_ENABLED: 'true' }),
+      error,
+      new LoggerService(),
+    );
+    // ts-jest runs source modules; the compiled process boundary is tested separately.
+    Object.defineProperty(previews, 'decode', {
+      value: async (body: Buffer) => {
+        try {
+          const result = await renderImage(body);
+          const { kind } = result;
+
+          if (kind !== 'image') {
+            return null;
+          }
+
+          return result;
+        } catch {
+          return null;
+        }
+      },
+    });
     service = new DialogsService(
       database,
       auth,
@@ -158,6 +187,15 @@ integration('Dialogs with isolated PostgreSQL, Redis and real HTTP guard', (): v
         AuthGuard,
         DialogsMultipart,
         { provide: DialogsFiles, useValue: files },
+        {
+          provide: DialogsPreviews,
+          useValue: {
+            describe: previews.describe.bind(previews),
+            admit: previews.admit.bind(previews),
+            resource: previews.resource.bind(previews),
+            playback: previews.playback.bind(previews),
+          },
+        },
         { provide: AuthService, useValue: auth },
         { provide: DialogsService, useValue: service },
       ],
@@ -175,7 +213,7 @@ integration('Dialogs with isolated PostgreSQL, Redis and real HTTP guard', (): v
   beforeEach(async (): Promise<void> => {
     await pool.query('TRUNCATE gchat_users,gchat_groups,gchat_devices,gchat_dialogs CASCADE');
     await pool.query('UPDATE gchat_dialog_encryption_keys SET encryption_attempts=0');
-    await pool.query('TRUNCATE gchat_storage_files');
+    await pool.query('TRUNCATE gchat_storage_files,gchat_dialog_previews');
     fileTransport.objects.clear();
 
     for await (const keys of redis.scanIterator({ MATCH: prefix + '*' })) {
@@ -289,6 +327,342 @@ integration('Dialogs with isolated PostgreSQL, Redis and real HTTP guard', (): v
 
     return operation;
   }
+
+  const videoTest = process.env.GCHAT_VIDEO_TESTS === 'true' ? it : it.skip;
+
+  videoTest(
+    'recorded messages preserve presentation across encryption, authorized playback and forwarding',
+    async (): Promise<void> => {
+      const id = await dialog();
+
+      for (const presentation of ['voice', 'video_note'] as const) {
+        const args =
+          presentation === 'voice'
+            ? [
+                '-f',
+                'lavfi',
+                '-i',
+                'sine=frequency=440:sample_rate=48000',
+                '-t',
+                '3',
+                '-c:a',
+                'libopus',
+              ]
+            : [
+                '-f',
+                'lavfi',
+                '-i',
+                'testsrc2=size=640x480:rate=15',
+                '-f',
+                'lavfi',
+                '-i',
+                'sine=frequency=440:sample_rate=48000',
+                '-t',
+                '3',
+                '-c:v',
+                'libvpx',
+                '-deadline',
+                'realtime',
+                '-c:a',
+                'libopus',
+              ];
+        const bytes = execFileSync(process.env.FFMPEG_PATH ?? 'ffmpeg', [
+          '-v',
+          'error',
+          ...args,
+          '-f',
+          'webm',
+          'pipe:1',
+        ]);
+        const submitted = {
+          client_message_id: randomUUID(),
+          parts: [{ kind: 'attachment', index: 0, presentation }],
+        };
+        const { status, body } = await multipart(
+          actors[0],
+          id,
+          submitted,
+          [bytes],
+          ['recording.webm'],
+        );
+
+        expect(status).toBe(201);
+        const { message } = body;
+
+        expect(message.parts).toEqual(submitted.parts);
+        expect(message.content.text).toBe(
+          presentation === 'voice' ? 'Голосовое сообщение' : 'Видеосообщение',
+        );
+        const item = await service.attachment(
+          actors[1],
+          id,
+          message.message_id,
+          message.attachments[0].id,
+        );
+        const { presentation: itemPresentation, file_id: itemFile_id } = item;
+
+        expect(itemPresentation).toBe(presentation);
+        await previews.describe(item);
+        await previews.tick();
+        const meta = await previews.describe(item);
+
+        expect(meta).toMatchObject({
+          kind: presentation === 'voice' ? 'audio' : 'video',
+          state: 'ready',
+          playable: true,
+          playback_type: presentation === 'voice' ? 'audio/mpeg' : 'video/mp4',
+        });
+        const { playback_size, waveform, width, height } = meta;
+
+        expect(playback_size).toBeGreaterThan(0);
+
+        if (presentation === 'voice') {
+          expect(waveform).toHaveLength(64);
+        } else {
+          expect(width).toBe(480);
+          expect(height).toBe(480);
+        }
+
+        const path = `/dialogs/${id}/messages/${message.message_id}/attachments/${message.attachments[0].id}`;
+        const original = await request(app.getHttpServer())
+          .get(path)
+          .set('Authorization', 'Bearer ' + actors[1].token);
+        const { body: originalBody } = original;
+
+        expect(originalBody).toEqual(bytes);
+        const ranged = await request(app.getHttpServer())
+          .get(path + '/playback')
+          .set('Authorization', 'Bearer ' + actors[1].token)
+          .set('Range', 'bytes=0-16')
+          .buffer(true)
+          .parse((response, done) => {
+            const chunks: Buffer[] = [];
+
+            response.on('data', (chunk: Buffer) => chunks.push(chunk));
+            response.on('end', () => done(null, Buffer.concat(chunks)));
+          });
+        const { status: rangedStatus, body: rangedBody, headers: rangedHeaders } = ranged;
+
+        expect(rangedStatus).toBe(206);
+        expect(rangedBody.length).toBe(17);
+        expect(rangedHeaders['content-range']).toBe(`bytes 0-16/${playback_size}`);
+        expect(rangedHeaders['cache-control']).toBe('no-store');
+        const outsider = await request(app.getHttpServer())
+          .get(path + '/playback')
+          .set('Authorization', 'Bearer ' + actors[2].token);
+        const { status: outsiderStatus } = outsider;
+
+        expect([403, 404]).toContain(outsiderStatus);
+        const forwarded = await service.forward(actors[1], id, {
+          source_dialog_id: id,
+          source_message_id: message.message_id,
+          expected_source_version: message.version,
+          client_message_id: randomUUID(),
+        });
+        const { message: forwardedMessage } = forwarded;
+
+        expect(forwardedMessage.parts).toEqual(submitted.parts);
+        expect(forwardedMessage.attachments[0].id).not.toBe(message.attachments[0].id);
+        const forwardedItem = await service.attachment(
+          actors[0],
+          id,
+          forwardedMessage.message_id,
+          forwardedMessage.attachments[0].id,
+        );
+        const { file_id: forwardedItemFile_id } = forwardedItem;
+
+        expect(forwardedItemFile_id).toBe(itemFile_id);
+        const { type: forwardedType } = await previews.playback(forwardedItem);
+
+        expect(forwardedType).toBe(presentation === 'voice' ? 'audio/mpeg' : 'video/mp4');
+        await resetRates();
+      }
+    },
+  );
+
+  videoTest(
+    'reclassifies old MP4 and publishes an authorized encrypted poster',
+    async (): Promise<void> => {
+      const id = await dialog();
+      const bytes = await readFile(new URL('../../web/tests/attachment-seek.mp4', import.meta.url));
+      const sent = await multipart(actors[0], id, input(), [bytes], ['movie.mp4']);
+      const { body: sentBody, status: sentStatus } = sent;
+
+      expect(sentStatus).toBe(201);
+      const message = sentBody.message;
+      const item = await service.attachment(
+        actors[1],
+        id,
+        message.message_id,
+        message.attachments[0].id,
+      );
+
+      await previews.describe(item);
+      await pool.query(
+        "update gchat_dialog_previews set state='unsupported',processor_version=1,attempts=1",
+      );
+      await previews.tick();
+      expect(await previews.describe(item)).toMatchObject({
+        kind: 'video',
+        state: 'ready',
+        playable: true,
+        duration: 3,
+      });
+      const { rows } = await pool.query(
+        'select state,processor_version from gchat_dialog_previews',
+      );
+
+      expect(rows).toEqual([{ state: 'ready', processor_version: 3 }]);
+      const path = `/dialogs/${id}/messages/${message.message_id}/attachments/${message.attachments[0].id}`;
+      const response = await request(app.getHttpServer())
+        .get(path + '/preview')
+        .set('Authorization', 'Bearer ' + actors[1].token);
+      const { status, headers, body } = response;
+
+      expect(status).toBe(200);
+      expect(headers['content-type']).toContain('image/webp');
+      expect(await sharp(body).metadata()).toMatchObject({ format: 'webp' });
+      const downloaded = await request(app.getHttpServer())
+        .get(path)
+        .set('Authorization', 'Bearer ' + actors[1].token);
+      const { body: original } = downloaded;
+
+      expect(original).toEqual(bytes);
+      const foreign = await request(app.getHttpServer())
+        .get(path + '/preview')
+        .set('Authorization', 'Bearer ' + actors[2].token);
+      const { status: denied } = foreign;
+
+      expect([403, 404]).toContain(denied);
+    },
+  );
+
+  it('backfills originals, publishes encrypted previews and authorizes forwarded resources', async (): Promise<void> => {
+    const [author, forwarder, recipient] = actors;
+    const id = await dialog();
+    const body = await sharp({
+      create: {
+        width: 800,
+        height: 400,
+        channels: 4,
+        background: { r: 10, g: 60, b: 100, alpha: 0.5 },
+      },
+    })
+      .png()
+      .toBuffer();
+    const sent = await multipart(author, id, input(), [body], ['not-a-picture.txt']);
+    const { body: sentBody, status: sentStatus } = sent;
+
+    expect(sentStatus).toBe(201);
+    const message = sentBody.message;
+    const item = await service.attachment(
+      forwarder,
+      id,
+      message.message_id,
+      message.attachments[0].id,
+    );
+    const path = `/dialogs/${id}/messages/${message.message_id}/attachments/${message.attachments[0].id}`;
+    const pending = await request(app.getHttpServer())
+      .get(path + '/preview')
+      .set('Authorization', 'Bearer ' + forwarder.token);
+    const { status: pendingStatus } = pending;
+
+    expect(pendingStatus).toBe(409);
+    // No GET media was needed to register this old/original-only attachment.
+    await Promise.all([previews.tick(), previews.tick()]);
+    expect(await previews.describe(item)).toMatchObject({
+      kind: 'image',
+      state: 'ready',
+      width: 800,
+      height: 400,
+    });
+    const image = await request(app.getHttpServer())
+      .get(path + '/preview')
+      .set('Authorization', 'Bearer ' + forwarder.token);
+    const { status: imageStatus, headers: imageHeaders, body: imageBody } = image;
+
+    expect(imageStatus).toBe(200);
+    expect(imageHeaders['content-type']).toContain('image/webp');
+    expect(imageHeaders['cache-control']).toBe('no-store');
+    expect(await sharp(imageBody).metadata()).toMatchObject({
+      width: 480,
+      height: 240,
+      hasAlpha: true,
+    });
+    const { rows } = await pool.query('select * from gchat_dialog_previews');
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0].state).toBe('ready');
+    expect(Object.keys(rows[0])).not.toContain('width');
+    const { dialog: target } = await service.create(forwarder, recipient.userId);
+    const { message: forwarded } = await service.forward(forwarder, target.dialog_id, {
+      client_message_id: randomUUID(),
+      source_dialog_id: id,
+      source_message_id: message.message_id,
+      expected_source_version: 1,
+    });
+
+    await pool.query('DELETE FROM gchat_group_members WHERE user_id=$1', [author.userId]);
+    const targetPath = `/dialogs/${target.dialog_id}/messages/${forwarded.message_id}/attachments/${forwarded.attachments[0].id}/preview`;
+    const forwardedPreview = await request(app.getHttpServer())
+      .get(targetPath)
+      .set('Authorization', 'Bearer ' + recipient.token);
+    const { status: forwardedStatus, body: forwardedBody } = forwardedPreview;
+
+    expect(forwardedStatus).toBe(200);
+    expect(forwardedBody).toEqual(imageBody);
+    await pool.query('DELETE FROM gchat_group_members WHERE user_id=$1', [recipient.userId]);
+    const denied = await request(app.getHttpServer())
+      .get(targetPath)
+      .set('Authorization', 'Bearer ' + recipient.token);
+    const { status: deniedStatus } = denied;
+
+    expect(deniedStatus).toBe(403);
+  });
+
+  it('recovers an expired preview lease and limits failed storage attempts', async (): Promise<void> => {
+    const id = await dialog();
+    const sent = await multipart(actors[0], id, input(), [Buffer.from('%PDF-1.7\nfixture')]);
+    const { body: sentBody } = sent;
+    const message = sentBody.message;
+    const item = await service.attachment(
+      actors[1],
+      id,
+      message.message_id,
+      message.attachments[0].id,
+    );
+
+    await previews.describe(item);
+    await pool.query(
+      "update gchat_dialog_previews set state='processing', attempts=1, lease_token=$1, lease_until=clock_timestamp()-interval '1 second'",
+      [randomUUID()],
+    );
+    fileTransport.failAfterWrite = true;
+
+    try {
+      await previews.tick();
+      const { rows: retried } = await pool.query(
+        'select state,attempts from gchat_dialog_previews',
+      );
+
+      expect(retried).toEqual([{ state: 'pending', attempts: 2 }]);
+      await pool.query(
+        "update gchat_dialog_previews set available_at=clock_timestamp()-interval '1 second'",
+      );
+      await previews.tick();
+      const { rows: terminal } = await pool.query(
+        'select state,attempts,descriptor_id from gchat_dialog_previews',
+      );
+
+      expect(terminal).toEqual([{ state: 'failed', attempts: 3, descriptor_id: null }]);
+      const writes = fileTransport.writes;
+
+      await previews.tick();
+      expect(fileTransport.writes).toBe(writes);
+    } finally {
+      fileTransport.failAfterWrite = false;
+    }
+  });
 
   it('aborts an unfinished send when the client disconnects after uploading the body', async (): Promise<void> => {
     const id = await dialog();
@@ -479,7 +853,7 @@ integration('Dialogs with isolated PostgreSQL, Redis and real HTTP guard', (): v
     );
     const encrypted = queryResultRows2[0];
 
-    expect(encrypted.encryption_version).toBe(5);
+    expect(encrypted.encryption_version).toBe(6);
     expect(encrypted.ciphertext.includes(Buffer.from('секрет'))).toBe(false);
   });
 
@@ -1784,7 +2158,7 @@ integration('Dialogs with isolated PostgreSQL, Redis and real HTTP guard', (): v
     );
     const [hiddenRow] = resolvedRows101;
 
-    expect(hiddenRow.encryption_version).toBe(5);
+    expect(hiddenRow.encryption_version).toBe(6);
     expect(Buffer.from(hiddenRow.ciphertext).includes(Buffer.from(author.userId))).toBe(false);
     await pool.query("UPDATE gchat_users SET role='admin' WHERE id=$1", [recipient.userId]);
     const onwardTarget = await service.create(recipient, author.userId);
@@ -2032,7 +2406,7 @@ integration('Dialogs with isolated PostgreSQL, Redis and real HTTP guard', (): v
       [answer.message_id],
     );
 
-    expect(rows[0].encryption_version).toBe(5);
+    expect(rows[0].encryption_version).toBe(6);
     expect(rows[0].ciphertext.includes(Buffer.from('original quote'))).toBe(false);
   });
 

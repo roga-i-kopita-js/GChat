@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-for (const schemaVersion of [1, 2, 3]) {
+for (const schemaVersion of [1, 2, 3, 4, 5]) {
   test(
     'dialog cache v' + schemaVersion + ' upgrades with drafts, pending sends and history intact',
     async ({ page }) => {

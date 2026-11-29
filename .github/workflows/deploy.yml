@@ -16,6 +16,14 @@ on:
     secrets:
       DIALOGS_ENCRYPTION_KEYS:
         required: true
+      STORAGE_AWS_ACCESS_KEY_ID:
+        required: false
+      STORAGE_AWS_SECRET_ACCESS_KEY:
+        required: false
+      STORAGE_AWS_SESSION_TOKEN:
+        required: false
+      STORAGE_ENCRYPTION_KEYS:
+        required: false
       GCHAT_SSH_KEY:
         required: true
       GCHAT_SSH_KNOWN_HOSTS:
@@ -66,6 +74,15 @@ jobs:
           INSTALL_ROOT: ${{ vars.GCHAT_INSTALL_ROOT }}
           DIALOGS_ENCRYPTION_KEYS: ${{ secrets.DIALOGS_ENCRYPTION_KEYS }}
           DIALOGS_ACTIVE_KEY_ID: ${{ vars.DIALOGS_ACTIVE_KEY_ID }}
+          STORAGE_ENABLED: ${{ vars.STORAGE_ENABLED }}
+          STORAGE_S3_BUCKET: ${{ vars.STORAGE_S3_BUCKET }}
+          STORAGE_S3_REGION: ${{ vars.STORAGE_S3_REGION }}
+          STORAGE_NAMESPACE: ${{ vars.STORAGE_NAMESPACE }}
+          STORAGE_ACTIVE_KEY_ID: ${{ vars.STORAGE_ACTIVE_KEY_ID }}
+          STORAGE_AWS_ACCESS_KEY_ID: ${{ secrets.STORAGE_AWS_ACCESS_KEY_ID }}
+          STORAGE_AWS_SECRET_ACCESS_KEY: ${{ secrets.STORAGE_AWS_SECRET_ACCESS_KEY }}
+          STORAGE_AWS_SESSION_TOKEN: ${{ secrets.STORAGE_AWS_SESSION_TOKEN }}
+          STORAGE_ENCRYPTION_KEYS: ${{ secrets.STORAGE_ENCRYPTION_KEYS }}
           SSH_KEY: ${{ secrets.GCHAT_SSH_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.GCHAT_SSH_KNOWN_HOSTS }}
         run: bash deployment/gchat/deliver.sh

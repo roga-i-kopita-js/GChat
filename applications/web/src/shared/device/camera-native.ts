@@ -25,7 +25,7 @@ import { mediaDone, type NativeMedia } from './media-native';
 
 const cameraState = z.strictObject({
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
-  facing: z.nativeEnum(CameraFacing),
+  facing: z.enum([CameraFacing.Front, CameraFacing.Back]),
   status: z.enum(['starting', 'streaming', 'interrupted', 'error', 'released']),
   recording: z.enum(['idle', 'recording', 'stopping']),
   format: z
@@ -156,14 +156,16 @@ export class NativeCamera implements CameraService {
   }
 
   private events = new Events<CameraEvents>();
-  private state = new StateSource<CameraState>({
-    revision: 0,
-    facing: CameraFacing.Front,
-    status: 'released',
-    recording: 'idle',
-    format: null,
-    error: null,
-  });
+  private state = new StateSource<CameraState & { facing: CameraFacing.Front | CameraFacing.Back }>(
+    {
+      revision: 0,
+      facing: CameraFacing.Front,
+      status: 'released',
+      recording: 'idle',
+      format: null,
+      error: null,
+    },
+  );
   private handle: PluginListenerHandle | null = null;
   private generation = 0;
   private sourceId: string | null = null;
@@ -265,7 +267,7 @@ export class NativeCamera implements CameraService {
     facing: CameraFacing = CameraFacing.Front,
     options?: CallOptions,
   ): Promise<CheckReport> {
-    if (nativeRuntime.getSnapshot().mediaVersion !== 1) {
+    if (facing === CameraFacing.Default || nativeRuntime.getSnapshot().mediaVersion !== 1) {
       return {
         checks: [
           {
@@ -318,6 +320,10 @@ export class NativeCamera implements CameraService {
 
   async test(facing: CameraFacing, options?: CallOptions): Promise<CheckReport> {
     try {
+      if (facing === CameraFacing.Default) {
+        throw new DeviceError('UNSUPPORTED');
+      }
+
       await this.media.request('camera.test', { facing }, mediaDone, options);
 
       return { checks: [{ service: 'camera', check: 'capture', status: CheckStatus.Passed }] };
@@ -338,6 +344,10 @@ export class NativeCamera implements CameraService {
     camera: { facing: CameraFacing; lifetime?: CameraLifetime },
     options?: CallOptions,
   ): Promise<CameraSession> {
+    if (camera.facing === CameraFacing.Default) {
+      throw new DeviceError('UNSUPPORTED');
+    }
+
     const cycle = nativeRuntime.getSnapshot().cycleId;
     const result = await this.media.request(
       'camera.open',
@@ -415,6 +425,11 @@ export class NativeCamera implements CameraService {
       },
       setFacing: async (facing, callOptions): Promise<void> => {
         valid();
+
+        if (facing === CameraFacing.Default) {
+          throw new DeviceError('UNSUPPORTED');
+        }
+
         const { sessionId: resultSessionId2 } = result;
 
         this.update(
@@ -440,6 +455,11 @@ export class NativeCamera implements CameraService {
       },
       startRecording: async (callOptions): Promise<RecordingSession> => {
         valid();
+
+        if (callOptions?.audio) {
+          throw new DeviceError('UNSUPPORTED');
+        }
+
         const { sessionId: resultSessionId4 } = result;
         const recording = await this.media.request(
           'camera.record',

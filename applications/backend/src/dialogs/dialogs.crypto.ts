@@ -219,7 +219,7 @@ export class DialogsCrypto implements OnModuleInit {
 
     try {
       if (
-        ![1, 2, 3, 4, 5].includes(row.encryptionVersion) ||
+        ![1, 2, 3, 4, 5, 6].includes(row.encryptionVersion) ||
         (row.encryptionVersion < 3 && (row.reactionVersion !== 0 || row.reactionSequence !== 0)) ||
         (row.encryptionVersion === 1 &&
           (row.version !== 1 ||

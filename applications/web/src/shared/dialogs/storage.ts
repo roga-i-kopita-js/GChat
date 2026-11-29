@@ -71,7 +71,7 @@ function completed(tx: IDBTransaction): Promise<void> {
   });
 }
 async function database(): Promise<IDBDatabase> {
-  const request = indexedDB.open(databaseName, 4);
+  const request = indexedDB.open(databaseName, 6);
 
   request.onupgradeneeded = (event): void => {
     const db = request.result;
@@ -142,6 +142,12 @@ function accountKey(scope: Pick<Scope, 'serverOrigin' | 'accountId'>): string {
   return JSON.stringify([scope.serverOrigin, scope.accountId]);
 }
 
+let purgeCopies: ((account: string) => Promise<void>) | undefined;
+
+export function setAttachmentPurge(purge: (account: string) => Promise<void>): void {
+  purgeCopies = purge;
+}
+
 export async function purgeAccount(
   scope: Pick<Scope, 'serverOrigin' | 'accountId'>,
 ): Promise<void> {
@@ -173,6 +179,7 @@ export async function purgeAccount(
         }
 
         await done;
+        await purgeCopies?.(scope.accountId);
       },
     );
   } finally {
@@ -216,6 +223,8 @@ export class IndexedDialogStorage implements DialogStorage {
 
           let control: Control | undefined = await result(tx.objectStore('control').get(key));
 
+          const replaceAccount = !!control && control.sessionId !== scope.sessionId;
+
           // A new authenticated session cannot reopen cache left behind by a revoked one.
           if (
             !control ||
@@ -239,6 +248,10 @@ export class IndexedDialogStorage implements DialogStorage {
           }
 
           await done;
+
+          if (replaceAccount) {
+            await purgeCopies?.(scope.accountId);
+          }
 
           return new IndexedDialogStorage(scope, control.epoch, db);
         },

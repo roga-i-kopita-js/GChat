@@ -9,7 +9,10 @@ export const FILE_BLOCK_BYTES = 4_194_304;
 
 export const FILE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-export type MessagePart = MessageContent | { kind: 'attachment'; index: number };
+export type RecordingPresentation = 'voice' | 'video_note';
+
+export type MessagePart =
+  MessageContent | { kind: 'attachment'; index: number; presentation?: RecordingPresentation };
 
 export interface StoredAttachment {
   id: string;
@@ -17,14 +20,17 @@ export interface StoredAttachment {
   size: number;
   file_id: string;
   manifest_id: string;
+  /** Derived from the authenticated part, never serialized into attachments. */
+  presentation?: RecordingPresentation;
 }
 
 export interface FileManifest {
-  version: 1;
+  version: 1 | 2;
   file_id: string;
   size: number;
   block_size: number;
   blocks: { id: string; size: number }[];
+  presentation?: RecordingPresentation;
 }
 
 export function record(value: unknown): value is Record<string, unknown> {
@@ -52,7 +58,12 @@ export function safeFileName(value: string): string {
   return !name || name === '.' || name === '..' ? 'file' : name;
 }
 
-export function partsValue(value: unknown, fileCount: number, error: ErrorService): MessagePart[] {
+export function partsValue(
+  value: unknown,
+  fileCount: number,
+  error: ErrorService,
+  allowPresentation = true,
+): MessagePart[] {
   if (!Array.isArray(value) || value.length < 1 || value.length > 32 || fileCount > 10) {
     throw error.validation();
   }
@@ -62,7 +73,15 @@ export function partsValue(value: unknown, fileCount: number, error: ErrorServic
   const parts = value.map((item: unknown): MessagePart => {
     if (record(item) && item.kind === 'attachment') {
       if (
-        !exact(item, ['kind', 'index']) ||
+        !exact(
+          item,
+          item.presentation !== undefined && allowPresentation
+            ? ['kind', 'index', 'presentation']
+            : ['kind', 'index'],
+        ) ||
+        (item.presentation !== undefined &&
+          item.presentation !== 'voice' &&
+          item.presentation !== 'video_note') ||
         typeof item.index !== 'number' ||
         !Number.isSafeInteger(item.index) ||
         item.index < 0 ||
@@ -74,7 +93,11 @@ export function partsValue(value: unknown, fileCount: number, error: ErrorServic
 
       indexes.add(item.index);
 
-      return { kind: 'attachment', index: item.index };
+      return {
+        kind: 'attachment',
+        index: item.index,
+        ...(item.presentation ? { presentation: item.presentation } : {}),
+      };
     }
 
     const content = contentValue(item, error);
@@ -87,6 +110,13 @@ export function partsValue(value: unknown, fileCount: number, error: ErrorServic
   });
 
   if (indexes.size !== fileCount || textSize > 4000) {
+    throw error.validation();
+  }
+
+  if (
+    parts.some((part) => part.kind === 'attachment' && part.presentation) &&
+    (parts.length !== 1 || fileCount !== 1)
+  ) {
     throw error.validation();
   }
 
@@ -116,6 +146,15 @@ export function sendParts(
 }
 
 export function projectContent(parts: MessagePart[]): MessageContent {
+  const recording = parts.find((part) => part.kind === 'attachment' && part.presentation);
+
+  if (recording?.kind === 'attachment' && recording.presentation) {
+    return {
+      kind: 'text',
+      text: recording.presentation === 'voice' ? 'Голосовое сообщение' : 'Видеосообщение',
+    };
+  }
+
   const text = parts
     .flatMap((part): string[] => (part.kind === 'text' ? [part.text] : []))
     .join('\n');
@@ -176,7 +215,11 @@ export function attachmentsValue(value: unknown): StoredAttachment[] {
   });
 }
 
-export function manifestValue(body: Buffer, attachment: StoredAttachment): FileManifest {
+export function manifestValue(
+  body: Buffer,
+  attachment: StoredAttachment,
+  expectedPresentation?: RecordingPresentation | null,
+): FileManifest {
   if (body.length > 65_536) {
     throw new Error('Invalid manifest');
   }
@@ -184,8 +227,18 @@ export function manifestValue(body: Buffer, attachment: StoredAttachment): FileM
   const value: unknown = JSON.parse(body.toString('utf8'));
 
   if (
-    !exact(value, ['version', 'file_id', 'size', 'block_size', 'blocks']) ||
-    value.version !== 1 ||
+    !record(value) ||
+    !exact(
+      value,
+      value.version === 2
+        ? ['version', 'file_id', 'size', 'block_size', 'blocks', 'presentation']
+        : ['version', 'file_id', 'size', 'block_size', 'blocks'],
+    ) ||
+    (value.version !== 1 && value.version !== 2) ||
+    (value.version === 2 &&
+      value.presentation !== 'voice' &&
+      value.presentation !== 'video_note') ||
+    (expectedPresentation !== undefined && (value.presentation ?? null) !== expectedPresentation) ||
     value.file_id !== attachment.file_id ||
     value.size !== attachment.size ||
     value.block_size !== FILE_BLOCK_BYTES ||
@@ -217,11 +270,14 @@ export function manifestValue(body: Buffer, attachment: StoredAttachment): FileM
     return { id: block.id, size: block.size };
   });
   const manifest: FileManifest = {
-    version: 1,
+    version: value.version,
     file_id: attachment.file_id,
     size: attachment.size,
     block_size: FILE_BLOCK_BYTES,
     blocks,
+    ...(value.presentation === 'voice' || value.presentation === 'video_note'
+      ? { presentation: value.presentation }
+      : {}),
   };
 
   if (

@@ -14,6 +14,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { DialogMessage } from '../../shared/dialogs/model';
+import { messageText } from '../../shared/dialogs/model';
 import { messageLinks } from './message-links';
 import { MessageMenuPreview } from './MessageMenuPreview';
 
@@ -62,7 +63,8 @@ export function MessageMenu({
     },
     [close],
   );
-  const links = message?.content.kind === 'text' ? messageLinks(message.content.text) : [];
+  const text = messageText(message);
+  const links = messageLinks(text);
 
   function copy(value: string): void {
     setManual(null);
@@ -506,7 +508,7 @@ export function MessageMenu({
       )}
       {message && !selectingText && <MessageMenuPreview message={message} own={own} read={read} />}
       <div ref={body} className="dialog-message-menu-body">
-        {selectingText && message?.content.kind === 'text' && (
+        {selectingText && !!text && (
           <div
             ref={selectable}
             className="dialog-selectable-text"
@@ -514,7 +516,7 @@ export function MessageMenu({
             aria-label="Текст для выделения"
             tabIndex={0}
           >
-            {message.content.text}
+            {text}
           </div>
         )}
         {manual !== null && (
@@ -576,13 +578,13 @@ export function MessageMenu({
                   <Reply size={20} aria-hidden="true" />
                 </button>
               )}
-              {message?.content.kind === 'text' && (
+              {!!text && (
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    if (message.content.kind === 'text') {
-                      copy(message.content.text);
+                    if (text) {
+                      copy(text);
                     }
                   }}
                 >
@@ -590,7 +592,7 @@ export function MessageMenu({
                   <Copy size={20} aria-hidden="true" />
                 </button>
               )}
-              {message?.content.kind === 'text' && (
+              {!!text && (
                 <button
                   type="button"
                   role="menuitem"
@@ -610,10 +612,9 @@ export function MessageMenu({
                   <Forward size={20} aria-hidden="true" />
                 </button>
               )}
-              {(edit || links.length > 0) &&
-                (reply || forward || message?.content.kind === 'text') && (
-                  <hr className="dialog-message-menu-divider" />
-                )}
+              {(edit || links.length > 0) && (reply || forward || !!text) && (
+                <hr className="dialog-message-menu-divider" />
+              )}
               {edit && (
                 <button type="button" role="menuitem" onClick={edit}>
                   <span>Редактировать</span>

@@ -120,4 +120,8 @@ export class CameraStore {
       throw cause;
     }
   }
+
+  async discard(file: FileRef): Promise<void> {
+    await this.files.remove(file, { recursive: false });
+  }
 }

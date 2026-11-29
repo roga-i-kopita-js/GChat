@@ -102,6 +102,7 @@ export const argsSchemas = {
   'push.enable': empty,
   'push.disable': empty,
   'file.pick': z.strictObject({
+    access: z.literal('import').optional(),
     multiple: z.boolean(),
     accept: z.array(z.string().regex(/^[\w.+-]+\/[\w.+*-]+$/)).max(50),
   }),

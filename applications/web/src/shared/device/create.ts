@@ -3,6 +3,7 @@ import { type RouteObject, RouterContextProvider } from 'react-router';
 
 import { GChatClient } from '../calls/client';
 import { type CallsClient, NativeCallsClient } from '../calls/native-client';
+import { setAttachmentPurge } from '../dialogs/storage';
 import { embedded, nativeHttp } from '../native/bridge';
 import { nativeRuntime } from '../native/runtime';
 import { browserTransport } from '../runtime/transport';
@@ -21,6 +22,8 @@ import {
   SessionEvent,
 } from './api';
 import { CallEvent, NotificationEvent, UpdateEvent } from './api';
+import { AttachmentPreviews } from './attachment-preview';
+import { BrowserAttachments } from './attachments';
 import { DeviceAudio } from './audio';
 import { CommandBridge } from './bridge';
 import { DeviceCalls } from './calls';
@@ -37,6 +40,7 @@ import { NavigationHost } from './navigation-host';
 import { DeviceNotifications } from './notifications';
 import { DeviceObserver } from './observer';
 import { DevicePermissions } from './permissions';
+import { BrowserRecordings } from './recordings';
 import { deviceContext } from './router-context';
 import { DeviceSession } from './session';
 import { disposeStateCaches, stateCache } from './state-cache';
@@ -225,6 +229,14 @@ export function createDevice<TOptions extends { fetch?: HttpRequest }, TClient>(
   const observer = new DeviceObserver(bridge);
   const storage = new DeviceStorage(bridge, signal);
   const files = new DeviceFiles(bridge, storage, signal);
+  const attachments = embedded
+    ? undefined
+    : new BrowserAttachments(files, storage, new AttachmentPreviews());
+
+  if (attachments) {
+    setAttachmentPurge((account) => attachments.purge(account));
+  }
+
   const permissions = new DevicePermissions(bridge, observer, signal);
   const calls = new DeviceCalls(
     client,
@@ -246,16 +258,33 @@ export function createDevice<TOptions extends { fetch?: HttpRequest }, TClient>(
 
     return value.selected && value.call && value.call.state !== 'ended' ? value.call.call_id : null;
   };
+  const cameraStore = new CameraStore(files, storage, (ref, mime): Promise<void> =>
+    bridge.setCaptureMime(ref.id, mime),
+  );
   const camera = embedded
     ? new NativeCamera(media)
     : new BrowserCamera(
-        new CameraStore(files, storage, (ref, mime): Promise<void> =>
-          bridge.setCaptureMime(ref.id, mime),
-        ),
+        cameraStore,
         signal,
         selectedCall,
         (): boolean => session.source.getSnapshot().status === 'authenticated',
+        (): boolean => {
+          const call = client.getSnapshot().call;
+
+          return !!call && call.state !== 'ended';
+        },
       );
+  const recordings = new BrowserRecordings(
+    cameraStore,
+    files,
+    camera instanceof BrowserCamera ? camera : undefined,
+    signal,
+    () => {
+      const call = client.getSnapshot().call;
+
+      return !!call && call.state !== 'ended';
+    },
+  );
   const navigation = new DeviceNavigationFacade();
   const presentation = new StateSource<PresentationState>({
     revision: 0,
@@ -458,6 +487,7 @@ export function createDevice<TOptions extends { fetch?: HttpRequest }, TClient>(
         client.subscribe((): void => {
           if (camera instanceof BrowserCamera) {
             camera.callChanged();
+            recordings.sync();
           }
         }),
       );
@@ -550,9 +580,11 @@ export function createDevice<TOptions extends { fetch?: HttpRequest }, TClient>(
     notifications,
     updates,
     permissions,
+    attachments,
     files,
     storage,
     camera,
+    recordings,
     audio,
     navigation,
     lifecycle: {
@@ -594,7 +626,11 @@ export function createDevice<TOptions extends { fetch?: HttpRequest }, TClient>(
             off();
           }
 
-          const cleanupResults = await Promise.allSettled([camera.stop(), observer.stop()]);
+          const cleanupResults = await Promise.allSettled([
+            recordings.stop(),
+            camera.stop(),
+            observer.stop(),
+          ]);
 
           if (embedded && documentOwner === device) {
             nativeRuntime.stop();

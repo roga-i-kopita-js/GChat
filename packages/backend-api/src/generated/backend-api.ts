@@ -174,12 +174,93 @@ export class BackendApi {
     );
   }
 
+  dialogsAttachmentMedia(
+    args: Pick<Types.DialogsAttachmentMediaData, 'path'> & { signal?: AbortSignal },
+  ): Promise<ApiResult<NormalizeVoid<Types.DialogsAttachmentMediaResponse>>> {
+    return this.transport.request<NormalizeVoid<Types.DialogsAttachmentMediaResponse>>(
+      {
+        path: '/dialogs/{dialog_id}/messages/{message_id}/attachments/{attachment_id}/media',
+        method: 'get',
+        protected: true,
+        emptyResponses: [],
+        parameters: [
+          { name: 'dialog_id', in: 'path' },
+          { name: 'message_id', in: 'path' },
+          { name: 'attachment_id', in: 'path' },
+        ],
+      },
+      args,
+    );
+  }
+
+  dialogsAttachmentPreview(
+    args: Pick<Types.DialogsAttachmentPreviewData, 'path'> & { signal?: AbortSignal },
+  ): Promise<ApiResult<Blob>> {
+    return this.transport.request<Blob>(
+      {
+        path: '/dialogs/{dialog_id}/messages/{message_id}/attachments/{attachment_id}/preview',
+        method: 'get',
+        protected: true,
+        binary: true,
+        emptyResponses: [],
+        parameters: [
+          { name: 'dialog_id', in: 'path' },
+          { name: 'message_id', in: 'path' },
+          { name: 'attachment_id', in: 'path' },
+        ],
+      },
+      args,
+    );
+  }
+
+  dialogsAttachmentDisplay(
+    args: Pick<Types.DialogsAttachmentDisplayData, 'path'> & { signal?: AbortSignal },
+  ): Promise<ApiResult<Blob>> {
+    return this.transport.request<Blob>(
+      {
+        path: '/dialogs/{dialog_id}/messages/{message_id}/attachments/{attachment_id}/display',
+        method: 'get',
+        protected: true,
+        binary: true,
+        emptyResponses: [],
+        parameters: [
+          { name: 'dialog_id', in: 'path' },
+          { name: 'message_id', in: 'path' },
+          { name: 'attachment_id', in: 'path' },
+        ],
+      },
+      args,
+    );
+  }
+
   dialogsAttachmentDownload(
     args: Pick<Types.DialogsAttachmentDownloadData, 'path' | 'headers'> & { signal?: AbortSignal },
   ): Promise<ApiResult<Blob>> {
     return this.transport.request<Blob>(
       {
         path: '/dialogs/{dialog_id}/messages/{message_id}/attachments/{attachment_id}',
+        method: 'get',
+        protected: true,
+        binary: true,
+        emptyResponses: [],
+        parameters: [
+          { name: 'dialog_id', in: 'path' },
+          { name: 'message_id', in: 'path' },
+          { name: 'attachment_id', in: 'path' },
+          { name: 'If-Range', in: 'header' },
+          { name: 'Range', in: 'header' },
+        ],
+      },
+      args,
+    );
+  }
+
+  dialogsAttachmentPlayback(
+    args: Pick<Types.DialogsAttachmentPlaybackData, 'path' | 'headers'> & { signal?: AbortSignal },
+  ): Promise<ApiResult<Blob>> {
+    return this.transport.request<Blob>(
+      {
+        path: '/dialogs/{dialog_id}/messages/{message_id}/attachments/{attachment_id}/playback',
         method: 'get',
         protected: true,
         binary: true,

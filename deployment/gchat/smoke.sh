@@ -39,6 +39,9 @@ const config = {
   WEB_PUSH_ENABLED: 'true', WEB_PUSH_SUBJECT: 'mailto:smoke@example.invalid',
   WEB_PUSH_PUBLIC_KEY: vapid.getPublicKey().toString('base64url'),
   WEB_PUSH_PRIVATE_KEY: vapid.getPrivateKey().toString('base64url'),
+  STORAGE_ENABLED: 'false', STORAGE_AWS_ACCESS_KEY_ID: 'smoke-no-aws-access',
+  STORAGE_AWS_SECRET_ACCESS_KEY: 'smoke-no-aws-secret',
+  STORAGE_ACTIVE_KEY_ID: 'smoke', STORAGE_ENCRYPTION_KEYS: JSON.stringify({smoke: randomBytes(32).toString('base64')}),
   APNS_ENABLED: 'false', SIGNALING_BROWSER_ORIGINS: '["https://smoke.invalid"]',
 };
 // Compose single quotes preserve JSON and literal backslash-n sequences.
@@ -48,7 +51,7 @@ JS
 chmod 755 "$GCHAT_SHARED_DIR" "$GCHAT_SHARED_DIR/secrets"
 dc config --quiet
 dc --profile infrastructure up -d --wait postgres redis
-dc run --rm --no-deps migrate node -e 'if (!process.env.DATABASE_URL || process.env.DIALOGS_ENCRYPTION_KEYS || process.env.DIALOGS_ACTIVE_KEY_ID || process.env.AUTH_PASSWORD_PEPPER) process.exit(1)'
+dc run --rm --no-deps migrate node -e 'if (!process.env.DATABASE_URL || process.env.DIALOGS_ENCRYPTION_KEYS || process.env.DIALOGS_ACTIVE_KEY_ID || process.env.AUTH_PASSWORD_PEPPER || Object.keys(process.env).some(key => key.startsWith("STORAGE_"))) process.exit(1)'
 dc run --rm --no-deps migrate
 dc run --rm --no-deps migrate
 dc up -d --no-deps --wait --wait-timeout 120 app

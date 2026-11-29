@@ -11,6 +11,7 @@ import { DialogsEvents } from './dialogs.events.js';
 import { DialogsFiles } from './dialogs.files.js';
 import { DialogsLimits } from './dialogs.limits.js';
 import { DialogsMultipart } from './dialogs.multipart.js';
+import { DialogsPreviews } from './dialogs.previews.js';
 import { DialogsService } from './dialogs.service.js';
 import { DialogsAttachmentController } from './dialogs-attachment.controller.js';
 
@@ -25,6 +26,7 @@ import { DialogsAttachmentController } from './dialogs-attachment.controller.js'
   controllers: [DialogsController, DialogsAttachmentController],
   providers: [
     DialogsFiles,
+    DialogsPreviews,
     DialogsMultipart,
     DialogsService,
     DialogsCrypto,

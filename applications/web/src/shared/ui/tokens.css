@@ -4,6 +4,13 @@
   --ui-surface: #f4f9fc;
   --ui-on-accent: #fff;
   --ui-screen-lock-surface: #000;
+  --ui-media-canvas: #0e1116;
+  --ui-media-controls: #22262de8;
+  --ui-media-hover: #ffffff1c;
+  --ui-media-text: #fff;
+  --ui-media-muted: #c2c7cf;
+  --ui-media-shade: #0009;
+  --ui-media-shadow: 0 4px 24px #0005;
   --ui-text: #263e4e;
   --ui-border: #d8e5ee;
   --ui-accent: #2477ad;
@@ -284,6 +291,7 @@
   --ui-navigation-gutter: var(--ui-space-3);
   --ui-navigation-padding: var(--ui-space-1-5);
   --ui-navigation-duration: 180ms;
+  --ui-pwa-bottom-padding: 7px;
   --ui-weather-color: #80a4bc;
   --ui-weather-opacity: 1;
   --ui-snow-count: 10;

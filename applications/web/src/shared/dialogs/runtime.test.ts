@@ -1,11 +1,23 @@
 import type { ApiResult, BackendApi } from '@gchat/backend-api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { emptyRecord, type ReplyInfo, type StoredDialog } from './model';
+import type { DeviceCore } from '../device';
+import {
+  type DialogMessage,
+  type DraftPart,
+  emptyRecord,
+  type ReplyInfo,
+  type StoredDialog,
+} from './model';
 import { DialogRuntime } from './runtime';
 import type { DialogStorage } from './storage';
 
-function fixture(): { runtime: DialogRuntime; store: any; api: any; saved(): StoredDialog } {
+function fixture(device?: DeviceCore): {
+  runtime: DialogRuntime;
+  store: any;
+  api: any;
+  saved(): StoredDialog;
+} {
   let saved: StoredDialog = { record: emptyRecord(), messages: [] };
 
   saved.record.permissions = { can_send: true, can_read: true };
@@ -40,7 +52,7 @@ function fixture(): { runtime: DialogRuntime; store: any; api: any; saved(): Sto
 
     return resultData;
   };
-  const runtime = new DialogRuntime(store.scope, store, request);
+  const runtime = new DialogRuntime(store.scope, store, request, device);
 
   vi.spyOn(runtime, 'sync').mockResolvedValue();
   vi.stubGlobal('navigator', {
@@ -59,6 +71,44 @@ afterEach((): void => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+describe('attachment cache access scope', () => {
+  const message = {
+    dialog_id: 'dialog',
+    message_id: 'message',
+    attachments: [{ id: 'attachment', name: 'photo.webp', size: 4 }],
+  } as DialogMessage;
+
+  it('shares a scope across readers and invalidates it when the runtime stops', () => {
+    const { runtime } = fixture();
+    const first = runtime.attachmentReader(message, 0);
+    const next = runtime.attachmentReader(message, 0);
+
+    expect(first.scope).toBe(next.scope);
+    expect(first.scope.aborted).toBe(false);
+    runtime.stop();
+    expect(first.scope.aborted).toBe(true);
+  });
+  it('invalidates hidden attachments when a committed view loses read access', async () => {
+    const { runtime, store } = fixture();
+    const first = runtime.attachmentReader(message, 0);
+
+    await store.change('dialog', 'commitMetadata', ({ record }: StoredDialog) => {
+      record.permissions = { can_read: false, can_send: false };
+    });
+    await runtime.view('dialog');
+    expect(first.scope.aborted).toBe(true);
+    await store.change('dialog', 'commitMetadata', ({ record }: StoredDialog) => {
+      record.permissions = { can_read: true, can_send: true };
+    });
+    const next = runtime.attachmentReader(message, 0);
+
+    expect(next.scope).not.toBe(first.scope);
+    expect(next.scope.aborted).toBe(false);
+    runtime.stop();
+  });
+});
+
 describe('durable dialog sends', (): void => {
   it('saves immutable UUID/content before HTTP and manually retries the same logical send', async (): Promise<void> => {
     const f = fixture();
@@ -311,6 +361,112 @@ describe('reply drafts and durable sends', () => {
     ).rejects.toThrow('network');
     expect(f.saved().record.draft).toMatchObject({ text: 'Original', reply_to: null });
     expect(f.saved().record.outbox[0].reply).toEqual(target);
+    f.runtime.stop();
+  });
+});
+
+describe('discarding local pending messages', () => {
+  for (const state of ['unknown', 'rejected'] as const) {
+    it('discards a ' + state + ' attempt without retrying or losing the next draft', async () => {
+      const f = fixture();
+      const firstId = crypto.randomUUID();
+      const secondId = crypto.randomUUID();
+      const pending = {
+        client_message_id: firstId,
+        operation: 'send' as const,
+        content: { kind: 'text' as const, text: 'Old attempt' },
+        reply: null,
+        created_at: new Date().toISOString(),
+        state,
+        error: 'old failure',
+      };
+
+      await f.store.change('dialog', 'markAttempt', ({ record }: StoredDialog) => {
+        record.outbox = [pending, { ...pending, client_message_id: secondId }];
+      });
+      const before = structuredClone(f.saved());
+
+      await f.runtime.discardPending('dialog', firstId);
+      expect(f.saved().record.outbox).toEqual([before.record.outbox[1]]);
+      expect(f.saved().record.draft).toEqual(before.record.draft);
+      expect(f.saved().messages).toEqual(before.messages);
+      expect(f.api.dialogsSendMessage).not.toHaveBeenCalled();
+      await f.runtime.discardPending('dialog', firstId);
+      await f.runtime.resend('dialog', firstId);
+      expect(f.api.dialogsSendMessage).not.toHaveBeenCalled();
+      f.runtime.stop();
+    });
+  }
+
+  it('keeps an active send until it finishes instead of discarding it', async () => {
+    const f = fixture();
+    let rejectSend: ((error: Error) => void) | undefined;
+
+    f.api.dialogsSendMessage.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectSend = reject;
+        }),
+    );
+    const send = f.runtime.send('dialog', { kind: 'text', text: 'Original' }, 1);
+    const failedSend = expect(send).rejects.toThrow('network');
+
+    await vi.waitFor(() => expect(f.saved().record.outbox[0]?.state).toBe('sending'));
+    const id = f.saved().record.outbox[0]!.client_message_id;
+
+    await expect(f.runtime.discardPending('dialog', id)).rejects.toMatchObject({
+      code: 'STORAGE_CONFLICT',
+    });
+    expect(f.saved().record.outbox).toHaveLength(1);
+    rejectSend!(new TypeError('network'));
+    await failedSend;
+    await f.runtime.discardPending('dialog', id);
+    expect(f.saved().record.outbox).toHaveLength(0);
+    expect(f.api.dialogsSendMessage).toHaveBeenCalledOnce();
+    f.runtime.stop();
+  });
+
+  it('collects discarded attachment copies while keeping files referenced by the new draft', async () => {
+    const collect = vi.fn(async () => {});
+    const withCopies = vi.fn(async (_bucket: string, task: () => Promise<void>) => task());
+    const device = { attachments: { collect, withCopies } } as unknown as DeviceCore;
+    const f = fixture(device);
+    const clientId = crypto.randomUUID();
+    const local = (name: string): Extract<DraftPart, { kind: 'file' }> => ({
+      kind: 'file' as const,
+      name,
+      size: 4,
+      ref: {
+        id: crypto.randomUUID(),
+        name,
+        kind: 'file' as const,
+        persistence: 'persistent' as const,
+      },
+    });
+    const shared = local('shared-copy');
+    const removed = local('old-copy');
+
+    await f.store.change('dialog', 'markAttempt', ({ record }: StoredDialog) => {
+      record.draft.composition = [shared];
+      record.outbox = [
+        {
+          client_message_id: clientId,
+          operation: 'send',
+          content: { kind: 'text', text: 'Files' },
+          reply: null,
+          composition: [shared, removed],
+          created_at: new Date().toISOString(),
+          state: 'unknown',
+          error: null,
+        },
+      ];
+    });
+    await f.runtime.discardPending('dialog', clientId);
+    expect(f.saved().record.outbox).toHaveLength(0);
+    expect(f.saved().record.draft.composition).toEqual([shared]);
+    expect(withCopies).toHaveBeenCalledWith('upload-' + clientId, expect.any(Function));
+    expect(collect).toHaveBeenCalledWith(expect.any(String), new Set(['shared-copy']));
+    expect(f.api.dialogsSendMessage).not.toHaveBeenCalled();
     f.runtime.stop();
   });
 });

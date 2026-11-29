@@ -1,6 +1,6 @@
 import { stickerIds } from '@gchat/dialog-assets';
 import { reactionEmojis } from '@gchat/dialog-assets';
-import { ApiExtraModels, ApiProperty, getSchemaPath } from '@nestjs/swagger';
+import { ApiExtraModels, ApiProperty, ApiPropertyOptional, getSchemaPath } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsArray,
@@ -74,6 +74,7 @@ export class StickerContentDto {
 }
 
 export class AttachmentPartDto {
+  @ApiPropertyOptional({ enum: ['voice', 'video_note'] }) presentation?: 'voice' | 'video_note';
   @ApiProperty({ enum: ['attachment'] }) kind!: 'attachment';
   @ApiProperty({ type: 'integer', minimum: 0, maximum: 9 }) index!: number;
 }

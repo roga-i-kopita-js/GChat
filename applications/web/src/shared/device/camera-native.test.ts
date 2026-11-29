@@ -118,6 +118,39 @@ function camera(): NativeCamera {
 }
 
 describe('native call camera resynchronization', (): void => {
+  it('rejects the browser default-camera mode before invoking native capture', async (): Promise<void> => {
+    const value = camera();
+
+    await value.start();
+    await expect(value.open({ facing: CameraFacing.Default })).rejects.toMatchObject({
+      code: 'UNSUPPORTED',
+    });
+    expect(await value.check(CameraFacing.Default)).toMatchObject({
+      checks: [{ status: 'notChecked', reason: 'unsupported' }],
+    });
+    expect(await value.test(CameraFacing.Default)).toMatchObject({
+      checks: [{ status: 'failed', error: { code: 'UNSUPPORTED' } }],
+    });
+    const { setFacing } = await value.open({ facing: CameraFacing.Front });
+
+    await expect(setFacing(CameraFacing.Default)).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    expect(
+      host.commands.some(({ args }) => (args as { facing?: string }).facing === 'default'),
+    ).toBe(false);
+    await value.stop();
+  });
+
+  it('rejects audio recording without starting a silent native recording', async (): Promise<void> => {
+    const value = camera();
+
+    await value.start();
+    const { startRecording } = await value.open({ facing: CameraFacing.Front });
+
+    await expect(startRecording({ audio: true })).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    expect(host.commands.some(({ command }) => command === 'camera.record')).toBe(false);
+    await value.stop();
+  });
+
   it('restores the same native source after a Web cycle and never resets the public revision', async (): Promise<void> => {
     const value = camera();
 

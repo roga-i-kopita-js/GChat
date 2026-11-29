@@ -31,7 +31,7 @@ function fixture(server = true, nativeLaunchSpike = false): any {
     addEventListener: (name: string, handler: any): void => {
       handlers[name] = handler;
     },
-    registration: { showNotification: vi.fn() },
+    registration: { scope: 'https://gchat.example' + config.scope, showNotification: vi.fn() },
     skipWaiting: vi.fn(),
     clients: { claim: vi.fn(), matchAll: vi.fn().mockResolvedValue([]), openWindow: vi.fn() },
   };
@@ -40,10 +40,12 @@ function fixture(server = true, nativeLaunchSpike = false): any {
     .mockResolvedValue(new Response('script', { headers: { 'Content-Type': 'text/javascript' } }));
 
   runInNewContext(
-    readFileSync(new URL('./worker.js', import.meta.url), 'utf8').replace(
-      '__GCHAT_PWA__',
-      JSON.stringify(config),
-    ),
+    readFileSync(new URL('./media.js', import.meta.url), 'utf8') +
+      '\n' +
+      readFileSync(new URL('./worker.js', import.meta.url), 'utf8').replace(
+        '__GCHAT_PWA__',
+        JSON.stringify(config),
+      ),
     { self, caches, fetch, URL, Response, Set, Date },
   );
   const dispatch = async (name: string, event: any = {}): Promise<void> => {

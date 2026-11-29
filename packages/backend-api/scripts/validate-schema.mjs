@@ -137,8 +137,15 @@ export function validateSchema(schema) {
       for (const [, response] of success) {
         if (response.content) {
           if (
-            response.content['application/octet-stream']?.schema?.format === 'binary' &&
-            Object.keys(response.content).length === 1
+            Object.entries(response.content).every(
+              ([type, value]) =>
+                ['application/octet-stream', 'image/webp', 'audio/mpeg', 'video/mp4'].includes(
+                  type,
+                ) &&
+                value.schema?.type === 'string' &&
+                value.schema?.format === 'binary',
+            ) &&
+            Object.keys(response.content).length > 0
           ) {
             responseKinds.add('binary');
           } else {

@@ -1,17 +1,24 @@
 import { stickerIds } from '@gchat/dialog-assets';
-import { ArrowUp, Reply, Smile, X } from 'lucide-react';
+import { ArrowUp, LoaderCircle, Paperclip, Reply, Smile, X } from 'lucide-react';
 import type { JSX } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import type { FileMetadata, FileRef } from '../../shared/device';
+import type { RecordingKind } from '../../shared/device/recordings';
 import {
   checkText,
   type DialogRecord,
+  type DraftPart,
   isStickerId,
   StorageError,
 } from '../../shared/dialogs/model';
 import { dialogError, type DialogRuntime } from '../../shared/dialogs/runtime';
 import { useNavigationProtection } from '../../shared/navigation-protection';
 import { Button } from '../../shared/ui';
+import { AttachmentCapture } from './AttachmentCapture';
+import { AttachmentDraft } from './AttachmentDraft';
+import { AttachmentPicker } from './AttachmentPicker';
+import { MessageRecorder } from './MessageRecorder';
 import { ReplyQuote } from './ReplyQuote';
 import { stickers } from './stickers';
 
@@ -32,6 +39,15 @@ export function Composer({
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [picker, setPicker] = useState(false);
+  const [recordRequest, setRecordRequest] = useState<{ kind: RecordingKind; nonce: number } | null>(
+    null,
+  );
+  const [capture, setCapture] = useState<'photo' | 'video' | null>(null);
+  const [preparingFiles, setPreparingFiles] = useState(false);
+  const attachmentToggle = useRef<HTMLButtonElement>(null);
+  const restoreAttachmentFocus = useRef(false);
+  const parts = draft.composition ?? [];
   const [panel, setPanel] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -233,13 +249,145 @@ export function Composer({
     }
   }
 
+  async function changeParts(
+    next: DraftPart[],
+    pick?: 'files' | 'media',
+    appendText = false,
+    captured?: FileMetadata[],
+  ): Promise<boolean> {
+    if (sending.current || conflict || !runtime.device?.attachments) {
+      return false;
+    }
+
+    sending.current = true;
+    setBusy(true);
+    setError('');
+
+    const files = runtime.device.files;
+    let importedRefs: FileRef[] = [];
+
+    try {
+      const chosen = pick
+        ? await files.pick(
+            {
+              multiple: true,
+              accept: pick === 'media' ? ['image/*', 'video/*'] : [],
+              access: 'import',
+            },
+            { signal: runtime.signal },
+          )
+        : undefined;
+      const selection =
+        chosen ?? (captured ? { outcome: 'completed' as const, value: captured } : undefined);
+
+      if (selection?.outcome === 'completed') {
+        importedRefs = pick ? selection.value.map((entry) => entry.ref) : [];
+
+        if (mounted.current) {
+          setPreparingFiles(selection.value.length > 0);
+        }
+      }
+
+      if (pick && mounted.current) {
+        returnFocus.current = true;
+      }
+
+      if (selection?.outcome === 'cancelled' || !mounted.current) {
+        return false;
+      }
+
+      await save();
+      const textPart = current.current;
+
+      if (appendText) {
+        next = [...next, { kind: 'text', text: textPart }];
+      }
+
+      const rev = await runtime.changeComposition(
+        id,
+        revision.current,
+        next,
+        selection?.value,
+        appendText ? '' : undefined,
+        parts,
+      );
+
+      if (!mounted.current) {
+        return false;
+      }
+
+      revision.current = rev;
+
+      if (appendText) {
+        current.current = '';
+        setText('');
+      }
+
+      setPicker(false);
+      setPanel(false);
+
+      return true;
+    } catch (cause) {
+      if (mounted.current) {
+        setError(dialogError(cause));
+      }
+
+      return false;
+    } finally {
+      await Promise.allSettled(importedRefs.map((ref) => files.forgetAccess(ref)));
+      sending.current = false;
+
+      if (mounted.current) {
+        setPreparingFiles(false);
+        setBusy(false);
+      }
+    }
+  }
+  useLayoutEffect(() => {
+    if (!picker && !capture && restoreAttachmentFocus.current) {
+      restoreAttachmentFocus.current = false;
+      attachmentToggle.current?.focus({ preventScroll: true });
+    }
+  }, [picker, capture]);
+
+  function closePicker(): void {
+    restoreAttachmentFocus.current = true;
+    setPicker(false);
+  }
+
+  function chooseFiles(kind: 'files' | 'media' | 'photo' | 'video' | 'voice' | 'video_note'): void {
+    setPicker(false);
+    setPanel(false);
+
+    if (kind === 'voice' || kind === 'video_note') {
+      setRecordRequest({ kind, nonce: Date.now() });
+
+      return;
+    }
+
+    if (kind === 'photo' || kind === 'video') {
+      setCapture(kind);
+
+      return;
+    }
+
+    void changeParts(parts, kind);
+  }
+
   async function send(sticker?: string): Promise<void> {
     if (busy || sending.current || conflict) {
       return;
     }
 
     const value = current.current;
-    const validation = sticker ? null : checkText(value);
+
+    if (sticker && parts.length && isStickerId(sticker)) {
+      await changeParts([...parts, { kind: 'sticker', sticker_id: sticker }]);
+
+      return;
+    }
+
+    const validation = sticker || (parts.length && !value.trim()) ? null : checkText(value);
 
     if (validation) {
       setError(validation);
@@ -251,6 +399,8 @@ export function Composer({
       return;
     }
 
+    let compositionPrepared = false;
+
     sending.current = true;
     returnFocus.current = true;
     field.current?.focus({ preventScroll: true });
@@ -259,6 +409,26 @@ export function Composer({
 
     try {
       await save();
+
+      if (parts.length) {
+        const sentRevision = revision.current;
+
+        await runtime.sendComposition(id, sentRevision, (clientId) => {
+          compositionPrepared = true;
+          prepared(clientId);
+
+          if (mounted.current) {
+            revision.current = Math.max(revision.current, sentRevision + 1);
+            current.current = '';
+            setText('');
+            dirty.current = false;
+            setBusy(false);
+            sending.current = false;
+          }
+        });
+
+        return;
+      }
 
       if (sticker && isStickerId(sticker)) {
         await runtime.send(
@@ -275,6 +445,10 @@ export function Composer({
         setError(dialogError(cause));
       }
     } finally {
+      if (compositionPrepared) {
+        return;
+      }
+
       sending.current = false;
       const saved = await (async () => {
         try {
@@ -388,6 +562,63 @@ export function Composer({
           </div>
         </section>
       )}
+      {parts.length > 0 && (
+        <AttachmentDraft
+          parts={parts}
+          busy={busy || conflict}
+          hasText={!!text.trim()}
+          change={(next, focus) => {
+            if (focus) {
+              returnFocus.current = true;
+            }
+
+            void changeParts(next);
+          }}
+          appendText={() => void changeParts(parts, undefined, true)}
+        />
+      )}
+      {preparingFiles && (
+        <div className="attachment-preparing" role="status">
+          <LoaderCircle aria-hidden="true" />
+          Подготавливаем файлы…
+        </div>
+      )}
+      {picker && <AttachmentPicker choose={chooseFiles} close={closePicker} />}
+      {capture && runtime.device && (
+        <AttachmentCapture
+          device={runtime.device}
+          kind={capture}
+          parts={parts}
+          signal={runtime.signal}
+          add={(file) => changeParts(parts, undefined, false, [file])}
+          close={() => {
+            restoreAttachmentFocus.current = true;
+            setCapture(null);
+          }}
+        />
+      )}
+      {draft.recording && (
+        <div className="message-recording-draft" aria-label="Запись в черновике">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() =>
+              setRecordRequest({ kind: draft.recording!.presentation, nonce: Date.now() })
+            }
+          >
+            {draft.recording.presentation === 'voice' ? 'Голосовое сообщение' : 'Видеокружочек'} ·{' '}
+            {Math.floor(draft.recording.duration)} с
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            aria-label="Удалить запись из черновика"
+            onClick={() => void runtime.discardRecording(id)}
+          >
+            <X />
+          </Button>
+        </div>
+      )}
       <form
         className="dialog-composer"
         onSubmit={(event): void => {
@@ -395,11 +626,29 @@ export function Composer({
           void send();
         }}
       >
+        {runtime.device?.attachments && (
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            ref={attachmentToggle}
+            aria-label="Прикрепить файлы"
+            aria-haspopup="dialog"
+            aria-expanded={picker}
+            disabled={busy || conflict}
+            onClick={() => {
+              setPanel(false);
+              setPicker(true);
+            }}
+          >
+            <Paperclip />
+          </Button>
+        )}
         <textarea
           ref={field}
           value={text}
           rows={1}
-          placeholder="Сообщение"
+          placeholder={parts.length ? 'Добавить подпись…' : 'Сообщение'}
           aria-label="Сообщение"
           disabled={runtime.isUpdating()}
           readOnly={busy}
@@ -464,16 +713,31 @@ export function Composer({
         >
           <Smile size={23} />
         </Button>
-        <Button
-          size="icon"
-          type="submit"
-          className="dialog-send"
-          disabled={busy || conflict || !text.trim()}
-          aria-label="Отправить сообщение"
-          onMouseDown={(event): void => event.preventDefault()}
-        >
-          <ArrowUp size={23} />
-        </Button>
+        {runtime.device?.attachments && (
+          <MessageRecorder
+            key={id}
+            runtime={runtime}
+            id={id}
+            draft={draft}
+            disabled={busy || conflict || runtime.isUpdating()}
+            showTrigger={!text.trim() && !parts.length}
+            request={recordRequest}
+            beforeOpen={save}
+            onPrepared={prepared}
+          />
+        )}
+        {(!!text.trim() || !!parts.length) && (
+          <Button
+            size="icon"
+            type="submit"
+            className="dialog-send"
+            disabled={busy || conflict || (!text.trim() && !parts.length)}
+            aria-label="Отправить сообщение"
+            onMouseDown={(event): void => event.preventDefault()}
+          >
+            <ArrowUp size={23} />
+          </Button>
+        )}
       </form>
     </div>
   );

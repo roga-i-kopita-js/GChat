@@ -186,7 +186,7 @@ export function envelopeValue(
 
   if (encryptionVersion >= 5) {
     const attachments = attachmentsValue(envelope.attachments);
-    const parts = partsValue(envelope.parts, attachments.length, error);
+    const parts = partsValue(envelope.parts, attachments.length, error, encryptionVersion >= 6);
 
     if (
       JSON.stringify(content) !== JSON.stringify(projectContent(parts)) ||

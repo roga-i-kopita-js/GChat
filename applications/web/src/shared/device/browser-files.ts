@@ -22,6 +22,7 @@ declare global {
   }
 }
 interface Entry {
+  imported?: boolean;
   captureMime?: string;
   internal?: { area: StorageAreaName; components: string[] };
   ref: FileRef;
@@ -221,7 +222,7 @@ export class BrowserFiles {
     await this.load();
 
     return [...this.entries.values()].filter(
-      (entry): boolean => !entry.internal && entry.root === entry.ref.id,
+      (entry): boolean => !entry.imported && !entry.internal && entry.root === entry.ref.id,
     ).length;
   }
 
@@ -323,7 +324,7 @@ export class BrowserFiles {
   private async authorize(entry: Entry, mode: 'read' | 'readwrite', prompt = false): Promise<void> {
     const handle = entry.handle;
 
-    if (!handle?.queryPermission) {
+    if (entry.internal || !handle?.queryPermission) {
       return;
     }
 
@@ -338,9 +339,7 @@ export class BrowserFiles {
     }
   }
 
-  private async file(entry: Entry): Promise<File> {
-    await this.authorize(entry, 'read');
-
+  private async file(entry: Entry, picked = false): Promise<File> {
     if (entry.file) {
       return entry.file;
     }
@@ -349,7 +348,25 @@ export class BrowserFiles {
       throw new DeviceError('WRONG_TYPE');
     }
 
-    return entry.handle.getFile();
+    const { handle } = entry;
+
+    try {
+      return await handle.getFile();
+    } catch (error) {
+      if (entry.internal || !(error instanceof DOMException && error.name === 'NotAllowedError')) {
+        throw error;
+      }
+
+      if (picked && handle.requestPermission) {
+        const permission = await handle.requestPermission({ mode: 'read' });
+
+        if (permission === 'granted') {
+          return handle.getFile();
+        }
+      }
+
+      throw new DeviceError('ACCESS_LOST');
+    }
   }
 
   private directory(entry: Entry): FileSystemDirectoryHandle {
@@ -371,12 +388,12 @@ export class BrowserFiles {
     await this.persist(entry);
   }
 
-  private async metadata(entry: Entry): Promise<Metadata> {
+  private async metadata(entry: Entry, picked = false): Promise<Metadata> {
     if (entry.ref.kind === 'directory') {
       return { ref: entry.ref, size: null, modifiedAt: null, mimeType: null, version: null };
     }
 
-    const file = await this.file(entry);
+    const file = await this.file(entry, picked);
 
     const { size: fileSize, lastModified: fileLastModified, type: fileType } = file;
 
@@ -507,22 +524,23 @@ export class BrowserFiles {
       const args = argsSchemas['file.pick'].parse(raw);
 
       return this.choose(async (current): Promise<unknown> => {
-        const pending = window.showOpenFilePicker
-          ? window.showOpenFilePicker({
-              multiple: args.multiple,
-              ...(args.accept.length
-                ? {
-                    types: [
-                      {
-                        accept: Object.fromEntries(
-                          args.accept.map((mime): [string, string[]] => [mime, []]),
-                        ),
-                      },
-                    ],
-                  }
-                : {}),
-            })
-          : undefined;
+        const pending =
+          args.access !== 'import' && window.showOpenFilePicker
+            ? window.showOpenFilePicker({
+                multiple: args.multiple,
+                ...(args.accept.length
+                  ? {
+                      types: [
+                        {
+                          accept: Object.fromEntries(
+                            args.accept.map((mime): [string, string[]] => [mime, []]),
+                          ),
+                        },
+                      ],
+                    }
+                  : {}),
+              })
+            : undefined;
 
         if (pending) {
           const handles = await pending;
@@ -532,7 +550,7 @@ export class BrowserFiles {
           const { map: handlesMap } = handles;
           const entriesValue = await Promise.all(
             handlesMap.bind(handles)(async (handle): Promise<Metadata> =>
-              this.metadata(await this.retain(handle)),
+              this.metadata(await this.retain(handle), true),
             ),
           );
 
@@ -576,6 +594,7 @@ export class BrowserFiles {
           const entry: Entry = {
             ref: { id, name: file.name, kind: 'file', persistence: 'session' },
             file,
+            imported: args.access === 'import',
             root: id,
           };
 
@@ -682,7 +701,7 @@ export class BrowserFiles {
 
         return this.page(
           [...this.entries.values()]
-            .filter((e): boolean => !e.internal && e.root === e.ref.id)
+            .filter((e): boolean => !e.imported && !e.internal && e.root === e.ref.id)
             .map((e): FileRef => e.ref),
           a.cursor,
           a.limit,
@@ -965,8 +984,20 @@ export class BrowserFiles {
       }
       case 'file.export': {
         const a = argsSchemas[command].parse(raw);
-        const file = await this.file(this.entry(a.sourceFileId));
-        const url = URL.createObjectURL(file);
+        const entry = this.entry(a.sourceFileId);
+        const file = await this.file(entry);
+        // Temporary originals may be removed as soon as export hands them to the browser.
+        let snapshot: Blob = file;
+
+        if (entry.internal?.area === 'temporary') {
+          const { stream } = file;
+          const response = new Response(stream.call(file));
+
+          snapshot = await response.blob();
+        }
+
+        this.ensure(epoch);
+        const url = URL.createObjectURL(snapshot);
         const link = document.createElement('a');
 
         link.href = url;
@@ -1219,6 +1250,13 @@ export class BrowserFiles {
 
   reset(): void {
     this.epoch++;
+    this.cancelInput?.();
+
+    for (const [id, entry] of this.entries) {
+      if (entry.imported) {
+        this.entries.delete(id);
+      }
+    }
 
     for (const [writeId] of this.writes) {
       void (async () => {

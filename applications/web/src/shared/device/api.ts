@@ -1,3 +1,15 @@
+import type { RecordingsService } from './recordings';
+
+export { RecordingEvent } from './recordings';
+
+export type {
+  RecordingKind,
+  MessageRecordingState,
+  MessageRecordingSession,
+  RecordingResult,
+  RecordingsService,
+} from './recordings';
+
 import type {
   DeviceState,
   FileRef,
@@ -38,9 +50,11 @@ export interface DeviceCore<THttp = unknown> {
   readonly lifecycle: LifecycleService;
   readonly system: SystemService;
   readonly permissions: PermissionsService;
+  readonly attachments?: import('./attachments').AttachmentService;
   readonly files: FilesService;
   readonly storage: StorageService;
   readonly camera: CameraService;
+  readonly recordings: RecordingsService;
   readonly audio: AudioService;
   readonly navigation: NavigationService;
 }
@@ -186,7 +200,7 @@ export interface FilesService extends EventSource<FileEvents> {
   check(ref?: FileRef, options?: CallOptions): Promise<CheckReport>;
   test(options?: CallOptions): Promise<CheckReport>;
   pick(
-    selection: { multiple: boolean; accept: string[] },
+    selection: { multiple: boolean; accept: string[]; access?: 'import' },
     options?: CallOptions,
   ): Promise<Selection<FileMetadata[]>>;
   pickDirectory(options?: CallOptions): Promise<Selection<FileMetadata>>;
@@ -228,6 +242,7 @@ export interface FilesService extends EventSource<FileEvents> {
 }
 
 export enum CameraFacing {
+  Default = 'default',
   Front = 'front',
   Back = 'back',
 }
@@ -287,7 +302,7 @@ export interface CameraSession extends EventSource<CameraEvents> {
   getStream(options?: CallOptions): Promise<CameraStreamRef>;
   setFacing(facing: CameraFacing, options?: CallOptions): Promise<void>;
   takePhoto(options?: CallOptions): Promise<FileRef>;
-  startRecording(options?: CallOptions): Promise<RecordingSession>;
+  startRecording(options?: CallOptions & { audio?: boolean }): Promise<RecordingSession>;
   release(): Promise<void>;
 }
 

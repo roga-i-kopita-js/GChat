@@ -490,7 +490,8 @@ export class DialogsService {
         throw this.error.notFound();
       }
 
-      const attachments = this.crypto.decryptEnvelope(row).attachments ?? [];
+      const envelope = this.crypto.decryptEnvelope(row);
+      const attachments = envelope.attachments ?? [];
       const ordinal = attachments.findIndex((item): boolean => item.id === attachmentId);
       const item = attachments[ordinal];
 
@@ -499,8 +500,16 @@ export class DialogsService {
       }
 
       await this.files.checkLink(tx, messageId, ordinal, item);
+      const part = envelope.parts?.find(
+        (part) => part.kind === 'attachment' && part.index === ordinal,
+      );
 
-      return item;
+      return {
+        ...item,
+        ...(part?.kind === 'attachment' && part.presentation
+          ? { presentation: part.presentation }
+          : {}),
+      };
     });
   }
 
@@ -629,7 +638,7 @@ export class DialogsService {
           clientMessageId: input.client_message_id,
           sequence: dialogLastSequence + 1,
           createdAt: clock.now,
-          encryptionVersion: 5,
+          encryptionVersion: 6,
           reactionVersion: 0,
           reactionSequence: 0,
           version: 1,
@@ -827,7 +836,7 @@ export class DialogsService {
           editSequence: dialogLastEditSequence5 + 1,
           editedAt: clock.now,
           lastEditId: input.client_edit_id,
-          encryptionVersion: 5,
+          encryptionVersion: 6,
           encryptionKeyId: this.crypto.active,
         };
         const encrypted = this.crypto.encrypt(metadata, content, {
@@ -1180,7 +1189,7 @@ export class DialogsService {
         lastEditId: null,
         reactionVersion: 0,
         reactionSequence: 0,
-        encryptionVersion: 5,
+        encryptionVersion: 6,
         encryptionKeyId: this.crypto.active,
       };
 
@@ -1311,7 +1320,7 @@ export class DialogsService {
       ]);
       const metadata = {
         ...row,
-        encryptionVersion: 5,
+        encryptionVersion: 6,
         encryptionKeyId: this.crypto.active,
         reactionVersion: row.reactionVersion + 1,
         reactionSequence: dialogLastReactionSequence40 + 1,

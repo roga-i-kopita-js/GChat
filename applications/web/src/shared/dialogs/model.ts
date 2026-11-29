@@ -8,6 +8,8 @@ import type {
 import { stickerIds } from '@gchat/dialog-assets';
 import { z } from 'zod';
 
+import { refSchema } from '../device/contract';
+
 export const contentSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('text'), text: z.string() }),
   z.strictObject({ kind: z.literal('sticker'), sticker_id: z.string() }),
@@ -25,7 +27,107 @@ const sendContentSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
+const attachmentSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  size: z.number().int().nonnegative().max(100_000_000),
+});
+const partSchema = z.union([
+  contentSchema,
+  z.object({
+    kind: z.literal('attachment'),
+    index: z.number().int().min(0).max(9),
+    presentation: z.enum(['voice', 'video_note']).optional(),
+  }),
+  z.unknown().transform(() => ({ kind: 'unsupported' as const })),
+]);
+
+export const draftPartSchema = z.union([
+  sendContentSchema,
+  z.object({
+    kind: z.literal('file'),
+    presentation: z.enum(['voice', 'video_note']).optional(),
+    ref: refSchema,
+    name: z.string(),
+    size: z.number().int().min(0).max(100_000_000),
+  }),
+]);
+
+export type DraftPart = z.infer<typeof draftPartSchema>;
+
+export function partLabels(message: DialogMessage): string[] {
+  return (message.parts ?? [message.content]).map((part) => {
+    if (part.kind === 'unsupported') {
+      return 'Часть сообщения недоступна';
+    }
+
+    if (part.kind === 'attachment') {
+      if (part.presentation) {
+        return part.presentation === 'voice' ? 'Голосовое сообщение' : 'Видеосообщение';
+      }
+
+      return message.attachments?.[part.index]?.name ?? 'Вложение недоступно';
+    }
+
+    return part.kind === 'text' ? part.text : 'Стикер';
+  });
+}
+
+export function messageText(message?: DialogMessage): string {
+  if (!message) {
+    return '';
+  }
+
+  return (message.parts ?? [message.content])
+    .filter((p) => p.kind === 'text')
+    .map((p) => p.text)
+    .join('\n');
+}
+
+export function editableText(message: DialogMessage): boolean {
+  const parts = message.parts ?? [message.content];
+
+  return (
+    parts.filter((p) => p.kind === 'text').length === 1 &&
+    parts.every((p) => p.kind === 'text' || p.kind === 'attachment')
+  );
+}
+
+export function validateComposition(parts: DraftPart[]): string | null {
+  const files = parts.filter((part) => part.kind === 'file');
+
+  if (files.length > 10) {
+    return 'Можно прикрепить до 10 файлов.';
+  }
+
+  if (files.reduce((sum, file) => sum + file.size, 0) > 100_000_000) {
+    return 'Общий размер файлов превышает 100 МБ.';
+  }
+
+  if (parts.length > 32) {
+    return 'В сообщении может быть до 32 частей.';
+  }
+
+  const texts = parts.filter((part) => part.kind === 'text');
+
+  for (const part of texts) {
+    const issue = checkText(part.text);
+
+    if (issue) {
+      return issue;
+    }
+  }
+
+  if (texts.reduce((sum, part) => sum + Array.from(part.text).length, 0) > 4000) {
+    return 'Не больше 4000 символов.';
+  }
+
+  return null;
+}
+
 export type DialogMessage = Omit<MessageDto, 'content' | 'reply' | 'parts' | 'attachments'> & {
+  parts?: z.infer<typeof partSchema>[];
+  attachments?: z.infer<typeof attachmentSchema>[];
   reply: ReplyInfo | null;
   content: z.infer<typeof contentSchema>;
   actions_verified: boolean;
@@ -44,8 +146,22 @@ export const replySchema = z.strictObject({
 
 export type ReplyInfo = z.infer<typeof replySchema>;
 
+export const recordedDraftSchema = z.object({
+  mimeType: z.string().min(1).max(255),
+  ref: refSchema,
+  name: z.string(),
+  size: z.number().int().min(1).max(33554432),
+  presentation: z.enum(['voice', 'video_note']),
+  duration: z.number().positive().max(600.5),
+  reply: replySchema.nullable().default(null),
+});
+
+export type RecordedDraft = z.infer<typeof recordedDraftSchema>;
+
 export const messageSchema = z
   .object({
+    parts: z.array(partSchema).min(1).max(32).optional(),
+    attachments: z.array(attachmentSchema).max(10).optional(),
     reply: replySchema.nullable().optional(),
     actions_verified: z.boolean().default(false),
     forward: z
@@ -146,6 +262,8 @@ export const eventSchema = z.discriminatedUnion('type', [
 ]);
 
 export const outboxSchema = z.object({
+  format_version: z.union([z.literal(1), z.literal(2)]).optional(),
+  composition: z.array(draftPartSchema).optional(),
   reply: replySchema.nullable().default(null),
   reply_conflict: z.boolean().optional(),
   operation: z.enum(['send', 'forward']).default('send'),
@@ -173,6 +291,8 @@ export const recordSchema = z.object({
   before_sequence: sequence.nullable(),
   has_older: z.boolean(),
   draft: z.object({
+    recording: recordedDraftSchema.optional(),
+    composition: z.array(draftPartSchema).optional(),
     text: z.string(),
     revision: sequence,
     reply_to: replySchema.nullable().default(null),
@@ -241,7 +361,10 @@ export function checkText(text: string): string | null {
 
   if (
     new TextEncoder().encode(
-      JSON.stringify({ client_message_id: crypto.randomUUID(), content: { kind: 'text', text } }),
+      JSON.stringify({
+        client_message_id: '00000000-0000-4000-8000-000000000000',
+        content: { kind: 'text', text },
+      }),
     ).length > 65536
   ) {
     return 'Сообщение слишком большое';

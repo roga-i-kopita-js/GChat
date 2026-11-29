@@ -7,10 +7,13 @@ import {
   type DialogMessage,
   dialogSchema,
   type DialogSummary,
+  type DraftPart,
+  editableText,
   emptyRecord,
   mergeMessages,
   mergeMetadata,
   recordSchema,
+  validateComposition,
   visibleMessages,
 } from './model';
 
@@ -377,4 +380,32 @@ it('restores a previously unverified quote and rejects conflicting verified snap
   const edited = { ...verified, version: 2, content: { kind: 'text' as const, text: 'edited' } };
 
   expect(mergeMessages([edited], [verified])[0].reply).toEqual(reply);
+});
+
+describe('attachment message limits', () => {
+  const file: DraftPart = {
+    kind: 'file',
+    name: 'x',
+    size: 100_000_000,
+    ref: { id: actor, kind: 'file', persistence: 'persistent', name: 'copy' },
+  };
+
+  it('applies the byte limit across files while allowing empty originals', () => {
+    expect(validateComposition([file, { ...file, size: 0 }])).toBeNull();
+    expect(validateComposition([file, { ...file, size: 1 }])).toContain('100 МБ');
+    expect(validateComposition(Array.from({ length: 11 }, () => ({ ...file, size: 0 })))).toContain(
+      '10 файлов',
+    );
+  });
+  it('counts code points across captions and only edits one real text part', () => {
+    const caption = { kind: 'text' as const, text: '😀'.repeat(2000) };
+
+    expect(validateComposition([caption, file, caption])).toBeNull();
+    expect(validateComposition([caption, caption, { kind: 'text', text: '!' }])).toContain('4000');
+    const mixed = { ...message(1), parts: [{ kind: 'attachment' as const, index: 0 }, caption] };
+
+    expect(editableText(mixed)).toBe(true);
+    expect(editableText({ ...mixed, parts: mixed.parts.slice(0, 1) })).toBe(false);
+    expect(editableText({ ...mixed, parts: [...mixed.parts, caption] })).toBe(false);
+  });
 });

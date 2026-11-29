@@ -3,6 +3,7 @@ import { type JSX, useEffect, useState } from 'react';
 import { Link, useFetcher } from 'react-router';
 
 import type { DialogMessage } from '../../shared/dialogs/model';
+import { partLabels } from '../../shared/dialogs/model';
 import { dialogError, type DialogRuntime, ForwardFailure } from '../../shared/dialogs/runtime';
 import { Button, Modal } from '../../shared/ui';
 import type { ForwardRecipient } from './forward-recipients';
@@ -71,9 +72,7 @@ export function ForwardMessage({
         </p>
       ) : (
         <>
-          <div className="dialog-forward-preview">
-            {message.content.kind === 'text' ? message.content.text : 'Стикер'}
-          </div>
+          <div className="dialog-forward-preview">{partLabels(message).join('\n')}</div>
           {person ? (
             <p>
               Получатель: <strong>{person.display_name}</strong>

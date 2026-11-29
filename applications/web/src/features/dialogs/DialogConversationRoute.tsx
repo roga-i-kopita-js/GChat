@@ -1,6 +1,14 @@
 import './dialogs.css';
 
-import { ArrowDown, ArrowLeft, Ellipsis, MessageCircle, Phone, Reply } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  Ellipsis,
+  LoaderCircle,
+  MessageCircle,
+  Phone,
+  Reply,
+} from 'lucide-react';
 import type { JSX } from 'react';
 import {
   useCallback,
@@ -19,6 +27,7 @@ import { deviceErrorMessage } from '../../shared/device/messages';
 import { DialogModelEvent } from '../../shared/dialogs/live-models';
 import {
   type DialogMessage,
+  editableText,
   isStickerId,
   type PendingMessage,
   type ReplyInfo,
@@ -26,7 +35,10 @@ import {
 import { dialogError, type DialogRuntime, type DialogView } from '../../shared/dialogs/runtime';
 import { Avatar, Button, Modal, PageHeader, Skeleton, Text } from '../../shared/ui';
 import { useCalls } from '../calls/CallsProvider';
+import { AttachmentContent } from './AttachmentContent';
+import { DraftAttachment } from './AttachmentDraft';
 import { Composer } from './Composer';
+import { DiscardPending } from './DiscardPending';
 import { EditComposer } from './EditComposer';
 import { time } from './format';
 import { ForwardMessage } from './ForwardMessage';
@@ -76,9 +88,11 @@ function Content({ content }: { content: DialogMessage['content'] }): JSX.Elemen
 function SavedContent({
   message,
   runtime,
+  canRead,
 }: {
   message: DialogMessage;
   runtime: DialogRuntime;
+  canRead: boolean;
 }): JSX.Element {
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -129,7 +143,17 @@ function SavedContent({
           )}
         </small>
       )}
-      <Content content={message.content} />
+      {message.parts?.some((part) => part.kind === 'attachment' || part.kind === 'unsupported') ||
+      (message.parts?.length ?? 0) > 1 ? (
+        <AttachmentContent
+          message={message}
+          runtime={runtime}
+          canRead={canRead}
+          content={(part) => <Content content={part} />}
+        />
+      ) : (
+        <Content content={message.content} />
+      )}
     </>
   );
 }
@@ -366,7 +390,7 @@ function Room({
                   const last = data.messages.findLast(
                     (message): boolean =>
                       message.sender_id === runtime.scope.accountId &&
-                      message.content.kind === 'text' &&
+                      editableText(message) &&
                       message.forward === null &&
                       message.actions_verified,
                   );
@@ -544,6 +568,15 @@ function Feed({
     reply: ReplyInfo;
   } | null>(null);
   const [replyRetryBusy, setReplyRetryBusy] = useState(false);
+  const [discardPending, setDiscardPending] = useState<{
+    dialogId: string;
+    clientId: string;
+    anchor: HTMLElement;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    setDiscardPending(null);
+  }, [id, runtime]);
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const appliedJump = useRef(0);
   const selectedAction = actionMessage
@@ -571,7 +604,7 @@ function Feed({
   const gestures = useMessageGestures({
     canRead: !!data.record.permissions?.can_read,
     canReply: canSwipeReply,
-    blocked: !!actionMessage || !!forwarding || !!replyRetry,
+    blocked: !!actionMessage || !!forwarding || !!replyRetry || !!discardPending,
     openMenu: (message, anchor) => setActionMessage({ message, anchor }),
     reply: (message) => {
       const current = data.messages.find((item) => item.message_id === message.message_id);
@@ -801,6 +834,16 @@ function Feed({
           }}
         />
       )}
+      {discardPending?.dialogId === id && (
+        <DiscardPending
+          key={id + discardPending.clientId}
+          runtime={runtime}
+          id={id}
+          clientId={discardPending.clientId}
+          anchor={discardPending.anchor}
+          close={() => setDiscardPending(null)}
+        />
+      )}
       {replyRetry && (
         <Modal
           title="Исходное сообщение изменилось"
@@ -887,7 +930,7 @@ function Feed({
           }}
           edit={
             selectedAction.sender_id === runtime.scope.accountId &&
-            selectedAction.content.kind === 'text' &&
+            editableText(selectedAction) &&
             selectedAction.forward === null &&
             selectedAction.actions_verified &&
             data.record.permissions?.can_send
@@ -1080,13 +1123,32 @@ function Feed({
                     />
                   )}
                   {saved ? (
-                    <SavedContent message={item} runtime={runtime} />
+                    <SavedContent
+                      message={item}
+                      runtime={runtime}
+                      canRead={!!data.record.permissions?.can_read}
+                    />
                   ) : (
                     <>
                       {item.operation === 'forward' && (
                         <div className="dialog-forward-label">Пересылаем…</div>
                       )}
-                      <Content content={item.content} />
+                      {item.composition ? (
+                        item.composition.map((part, i) => (
+                          <div
+                            key={i}
+                            className={part.kind === 'file' ? 'attachment-pending-file' : undefined}
+                          >
+                            {part.kind === 'file' ? (
+                              <DraftAttachment part={part} />
+                            ) : (
+                              <Content content={part} />
+                            )}
+                          </div>
+                        ))
+                      ) : (
+                        <Content content={item.content} />
+                      )}
                     </>
                   )}
                   {saved && (
@@ -1105,10 +1167,25 @@ function Feed({
                     <time dateTime={item.created_at}>{time(item.created_at)}</time>
                     {own && <MessageDeliveryStatus state={deliveryState} />}
                   </div>
+                  {!saved && sending && item.composition && (
+                    <div className="attachment-upload-state">
+                      <LoaderCircle aria-hidden="true" />
+                      <span role="status">Отправляется…</span>
+                      <Button
+                        variant="ghost"
+                        onClick={() => runtime.stopUpload(item.client_message_id)}
+                      >
+                        Остановить ожидание
+                      </Button>
+                    </div>
+                  )}
                   {!saved && !sending && (
                     <div className="dialog-retry">
                       <span>
                         {item.state === 'rejected' ? 'Отклонено' : 'Результат неизвестен'}
+                        {item.state !== 'rejected' &&
+                          item.composition &&
+                          '. Сообщение могло отправиться'}
                         {item.error ? ': ' + item.error : ''}
                       </span>
                       <button
@@ -1139,6 +1216,18 @@ function Feed({
                         }}
                       >
                         {item.reply_conflict ? 'Обновить цитату и повторить' : 'Повторить'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(event) =>
+                          setDiscardPending({
+                            dialogId: id,
+                            clientId: item.client_message_id,
+                            anchor: event.currentTarget,
+                          })
+                        }
+                      >
+                        Убрать с устройства
                       </button>
                     </div>
                   )}

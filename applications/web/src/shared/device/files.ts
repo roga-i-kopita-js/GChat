@@ -175,7 +175,7 @@ export class DeviceFiles extends Events<FileEvents> implements FilesService {
   }
 
   async pick(
-    selection: { multiple: boolean; accept: string[] },
+    selection: { multiple: boolean; accept: string[]; access?: 'import' },
     options?: CallOptions,
   ): Promise<Selection<Metadata[]>> {
     const result = await this.call('file.pick', selection, options);
@@ -188,11 +188,11 @@ export class DeviceFiles extends Events<FileEvents> implements FilesService {
 
     const { entries: resultEntries } = result;
 
-    this.access(resultEntries.map((value): FileRef => value.ref));
+    if (selection.access !== 'import') {
+      this.access(resultEntries.map((value): FileRef => value.ref));
+    }
 
-    const { entries: resultEntries2 } = result;
-
-    return { outcome: 'completed', value: resultEntries2 };
+    return { outcome: 'completed', value: resultEntries };
   }
 
   async pickDirectory(options?: CallOptions): Promise<Selection<Metadata>> {

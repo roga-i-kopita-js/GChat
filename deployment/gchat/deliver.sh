@@ -12,6 +12,18 @@ trap 'rm -rf "$SSH_DIR"' EXIT
 printf '%s\n' "$SSH_KEY" > "$SSH_DIR/key"
 printf '%s\n' "$SSH_KNOWN_HOSTS" > "$SSH_DIR/known_hosts"
 chmod 600 "$SSH_DIR/key"
+# Reject incomplete settings before contacting or changing the server.
+python3 deployment/gchat/prepare-dialog-keys.py > "$SSH_DIR/dialog-keys.json"
+python3 deployment/gchat/storage-config.py prepare > "$SSH_DIR/storage-config.json"
+python3 - "$SSH_DIR" <<'PY'
+import json
+from pathlib import Path
+import sys
+directory = Path(sys.argv[1])
+state = {name: json.loads((directory / file).read_text()) for name, file in
+         [('dialogs', 'dialog-keys.json'), ('storage', 'storage-config.json')]}
+(directory / 'backend-config.json').write_text(json.dumps(state))
+PY
 OPTIONS=(-i "$SSH_DIR/key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$SSH_DIR/known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
 TARGET="$SSH_USER@$SSH_HOST"
 DEST="$INSTALL_ROOT/incoming/$RELEASE_ID"
@@ -38,11 +50,10 @@ fi
 # Do not mistake the outcome of a previous attempt for this attempt's outcome.
 rm -f "$destination/result" "$destination/result.tmp"
 REMOTE
-python3 deployment/gchat/prepare-dialog-keys.py > "$SSH_DIR/dialog-keys.json"
 # Only stdin contains key material; code and arguments contain no secrets.
-DIALOG_KEYS_UPDATER=$(cat deployment/gchat/apply-dialog-keys.py)
+BACKEND_CONFIG_UPDATER=$(cat deployment/gchat/storage-config.py)
 ssh "${OPTIONS[@]}" -p "$SSH_PORT" "$TARGET" \
-  "flock -n '$INSTALL_ROOT/deploy.lock' python3 -c \"$DIALOG_KEYS_UPDATER\" '$INSTALL_ROOT/shared/backend.env'" < "$SSH_DIR/dialog-keys.json"
+  "flock -n '$INSTALL_ROOT/deploy.lock' python3 -c \"$BACKEND_CONFIG_UPDATER\" apply '$INSTALL_ROOT/shared/backend.env'" < "$SSH_DIR/backend-config.json"
 ssh "${OPTIONS[@]}" -p "$SSH_PORT" "$TARGET" \
   "nohup bash '$DEST/deploy.sh' '$INSTALL_ROOT' '$DEST' > '$DEST/deploy.log' 2>&1 < /dev/null &"
 for ((i=0; i<360; i++)); do

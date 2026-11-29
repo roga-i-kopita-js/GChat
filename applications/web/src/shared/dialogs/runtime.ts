@@ -1,12 +1,17 @@
-import type { SetReactionDto } from '@gchat/backend-api';
+import type { MessageDto, SetReactionDto } from '@gchat/backend-api';
 import { ApiError, type ApiResult, type BackendApi } from '@gchat/backend-api';
 import { normalizeReaction } from '@gchat/dialog-assets';
 import { z } from 'zod';
 
 import { retryAfter } from '../api/client';
+import type { DeviceCore } from '../device/api';
+import type { AttachmentReader } from '../device/attachment-preview';
+import { DeviceError, type Metadata } from '../device/contract';
+import { deviceErrorMessage } from '../device/messages';
 import { prepareUpdate, updateChannel, updateLock, updateRequested } from '../pwa-update';
 import { DialogModels } from './live-models';
-import type { DialogMessage, DialogRecord, ReplyInfo } from './model';
+import type { DialogMessage, DialogRecord, RecordedDraft, ReplyInfo } from './model';
+import { type DraftPart, validateComposition } from './model';
 import {
   commitEdits,
   commitPage,
@@ -44,6 +49,8 @@ export interface DialogView extends StoredDialog {
   syncing: boolean;
 }
 
+export class CompositionError extends Error {}
+
 export class ForwardFailure extends Error {
   constructor(
     readonly targetId: string,
@@ -63,6 +70,14 @@ interface Selection {
 }
 
 export function dialogError(error: unknown): string {
+  if (error instanceof DeviceError) {
+    return deviceErrorMessage(error);
+  }
+
+  if (error instanceof CompositionError) {
+    return error.message;
+  }
+
   if (error instanceof StorageError) {
     if (error.code === 'STORAGE_CONFLICT') {
       return 'Данные изменились в другой вкладке. Обновите и повторите.';
@@ -94,6 +109,18 @@ export function dialogError(error: unknown): string {
 
     if (error.code === 'NOT_FOUND') {
       return 'Диалог недоступен.';
+    }
+
+    if (error.status === 413) {
+      return 'Слишком большое вложение. Допускается до 100 МБ на сообщение.';
+    }
+
+    if (error.code === 'DIALOGS_UPLOAD_IN_PROGRESS') {
+      return 'Сервер ещё принимает эту отправку. Проверьте результат позднее.';
+    }
+
+    if (error.status === 503) {
+      return 'Сервис временно недоступен. Повторите попытку позже.';
     }
 
     if (error.status === 429) {
@@ -149,6 +176,10 @@ export class DialogRuntime {
   private listeners = new Set<() => void>();
   private controller = new AbortController();
   private networkController = new AbortController();
+  private attachmentScopes = new Map<
+    string,
+    { controller: AbortController; signal: AbortSignal }
+  >();
   private selected: Selection | null = null;
   private visibleSection = false;
   private channel?: BroadcastChannel;
@@ -183,6 +214,7 @@ export class DialogRuntime {
     readonly scope: Scope,
     readonly storage: DialogStorage,
     private readonly request: Request,
+    readonly device?: DeviceCore,
   ) {}
 
   private get networkSignal(): AbortSignal {
@@ -483,6 +515,10 @@ export class DialogRuntime {
     const selected = this.selected;
 
     if (selected) {
+      if (this.device?.attachments) {
+        void this.maintainAttachments(selected.id, true);
+      }
+
       void (async () => {
         try {
           return await this.sync(selected.id);
@@ -505,6 +541,10 @@ export class DialogRuntime {
     }
 
     this.selected = id ? { id, atBottom: true, openRead: true, shown: 0 } : null;
+
+    if (id && this.device?.attachments) {
+      void this.maintainAttachments(id, true);
+    }
 
     if (id && refresh) {
       void (async () => {
@@ -644,6 +684,12 @@ export class DialogRuntime {
     const value = await this.storage.read(id);
 
     this.signal.throwIfAborted();
+
+    const { record: valueRecord } = value;
+
+    if (!valueRecord.permissions?.can_read) {
+      this.revokeAttachmentAccess(id);
+    }
 
     return {
       ...value,
@@ -802,6 +848,8 @@ export class DialogRuntime {
         const { dialogs: rightsDialogs2 } = rights ?? {};
 
         if (!rightsDialogs2.can_read) {
+          this.revokeAttachmentAccess(id);
+
           return;
         }
 
@@ -839,7 +887,9 @@ export class DialogRuntime {
 
               const editPage = {
                 ...edits,
-                messages: editsMessages2.map((message): DialogMessage => networkMessage(message)),
+                messages: editsMessages2.map((message): DialogMessage =>
+                  this.clientMessage(message),
+                ),
               };
 
               if (editPage.messages.some((message): boolean => message.dialog_id !== id)) {
@@ -865,7 +915,7 @@ export class DialogRuntime {
 
               const reactionPage = {
                 ...reactions,
-                messages: reactionsMessages136.map(networkMessage),
+                messages: reactionsMessages136.map(this.clientMessage),
               };
 
               if (reactionPage.messages.some((message) => message.dialog_id !== id)) {
@@ -888,6 +938,10 @@ export class DialogRuntime {
       this.errors.delete(id);
       this.retryCounts.delete(id);
     } catch (error) {
+      if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+        this.revokeAttachmentAccess(id);
+      }
+
       if (!this.signal.aborted) {
         this.errors.set(id, dialogError(error));
 
@@ -930,7 +984,7 @@ export class DialogRuntime {
     );
 
     return {
-      messages: pageMessages.map((message): DialogMessage => networkMessage(message)),
+      messages: pageMessages.map((message): DialogMessage => this.clientMessage(message)),
       has_more: pageHasMore3,
     };
   }
@@ -941,7 +995,10 @@ export class DialogRuntime {
     direction: 'initial' | 'tail' | 'before' | 'after',
     cursor?: number,
   ): Promise<void> {
+    let hadCopies = false;
+
     await this.storage.change(id, 'commitPage', (value): void => {
+      hadCopies = value.record.outbox.some((p) => p.composition);
       value.messages = commitPage(
         value.record,
         value.messages,
@@ -951,6 +1008,11 @@ export class DialogRuntime {
         this.scope.accountId,
       );
     });
+
+    if (hadCopies) {
+      void this.maintainAttachments(id);
+    }
+
     this.publish(id);
   }
 
@@ -1017,6 +1079,470 @@ export class DialogRuntime {
     })();
 
     return task;
+  }
+
+  private bucket(id: string): string {
+    return ['gchat-dialog', this.scope.accountId, this.scope.deviceId, this.storage.epoch, id].join(
+      '-',
+    );
+  }
+
+  private async maintainAttachments(id: string, recover = false): Promise<void> {
+    try {
+      if (recover) {
+        await this.recoverAttachments(id);
+      } else {
+        await this.collectCopies(id);
+      }
+    } catch {
+      /* Retry maintenance after reconnect or when the dialog is reopened. */
+    }
+  }
+
+  private clientMessage = (input: unknown): DialogMessage => {
+    const result = networkMessage(input);
+
+    if (this.device && !this.device.attachments) {
+      delete result.parts;
+      delete result.attachments;
+    }
+
+    return result;
+  };
+
+  private async recoverAttachments(id: string): Promise<void> {
+    const { record } = await this.storage.read(id);
+    const service = this.device?.attachments;
+
+    if (!service) {
+      return;
+    }
+
+    for (const pending of record.outbox.filter((p) => p.composition && p.state !== 'rejected')) {
+      await service.withCopies('upload-' + pending.client_message_id, async () => {
+        const { record: latest } = await this.storage.read(id);
+        const row = latest.outbox.find((p) => p.client_message_id === pending.client_message_id);
+
+        if (!row || row.state === 'rejected') {
+          return;
+        }
+
+        await this.storage.change(id, 'markAttempt', ({ record }) => {
+          const item = record.outbox.find((p) => p.client_message_id === row.client_message_id);
+
+          if (item) {
+            item.state = 'unknown';
+          }
+        });
+        this.publish(id);
+        await this.resolveForward(id, row);
+      });
+    }
+
+    await this.collectCopies(id);
+  }
+
+  private readonly uploadAttempts = new Map<string, AbortController>();
+
+  stopUpload(clientId: string): void {
+    this.uploadAttempts.get(clientId)?.abort();
+  }
+
+  private async collectCopies(id: string): Promise<void> {
+    const service = this.device?.attachments;
+
+    if (!service) {
+      return;
+    }
+
+    const bucket = this.bucket(id);
+
+    await service.withCopies(bucket, async () => {
+      const { record } = await this.storage.read(id);
+      const parts = [
+        ...(record.draft.composition ?? []),
+        ...(record.draft.recording ? [{ kind: 'file' as const, ...record.draft.recording }] : []),
+        ...record.outbox.flatMap((p) => p.composition ?? []),
+      ];
+
+      await service.collect(
+        bucket,
+        new Set(parts.filter((p) => p.kind === 'file').map((p) => p.ref.name)),
+      );
+    });
+  }
+
+  async changeComposition(
+    id: string,
+    revision: number,
+    parts: DraftPart[],
+    picked: Metadata[] = [],
+    text?: string,
+    originalParts?: DraftPart[],
+  ): Promise<number> {
+    const service = this.device?.attachments;
+
+    if (!service) {
+      throw new DeviceError('UNSUPPORTED');
+    }
+
+    const bucket = this.bucket(id);
+
+    try {
+      return await this.tracked(() =>
+        service.withCopies(bucket, async () => {
+          const { record: current } = await this.storage.read(id);
+
+          if (
+            !current.permissions?.can_send ||
+            current.draft.revision !== revision ||
+            (originalParts &&
+              JSON.stringify(current.draft.composition ?? []) !== JSON.stringify(originalParts))
+          ) {
+            throw new StorageError('STORAGE_CONFLICT');
+          }
+
+          if (picked.some((f) => f.ref.kind !== 'file' || f.size === null)) {
+            throw new DeviceError('INVALID_ARGUMENT');
+          }
+
+          const issue = validateComposition([
+            ...parts,
+            ...picked.map((f) => ({
+              kind: 'file' as const,
+              ref: f.ref,
+              name: f.ref.name,
+              size: f.size!,
+            })),
+          ]);
+
+          if (issue) {
+            throw new CompositionError(issue);
+          }
+
+          const next = [...parts];
+
+          for (const entry of picked) {
+            const retained = await service.retain(bucket, entry, this.signal);
+
+            next.push({ kind: 'file', ...retained });
+          }
+
+          await this.storage.change(id, 'saveDraft', ({ record }) => {
+            if (!record.permissions?.can_send || record.draft.revision !== revision) {
+              throw new StorageError('STORAGE_CONFLICT');
+            }
+
+            record.draft = {
+              ...record.draft,
+              composition: next,
+              text: text ?? record.draft.text,
+              revision: revision + 1,
+            };
+          });
+          this.publish(id);
+
+          return revision + 1;
+        }),
+      );
+    } finally {
+      void this.maintainAttachments(id);
+    }
+  }
+
+  async saveRecording(
+    id: string,
+    entry: Metadata,
+    presentation: 'voice' | 'video_note',
+    duration: number,
+    reply: ReplyInfo | null,
+  ): Promise<RecordedDraft> {
+    const service = this.device?.attachments;
+
+    if (!service || this.signal.aborted) {
+      throw new DeviceError('CANCELLED');
+    }
+
+    const bucket = this.bucket(id);
+    let saved!: RecordedDraft;
+
+    try {
+      await service.withCopies(bucket, async () => {
+        const retained = await service.retain(bucket, entry, this.signal);
+
+        saved = {
+          ...retained,
+          presentation,
+          duration,
+          reply,
+          mimeType: entry.mimeType ?? (presentation === 'voice' ? 'audio/webm' : 'video/webm'),
+        };
+
+        await this.storage.change(id, 'saveRecording', ({ record }) => {
+          if (!record.permissions?.can_send || this.signal.aborted) {
+            throw new DeviceError('CANCELLED');
+          }
+
+          record.draft = { ...record.draft, revision: record.draft.revision + 1, recording: saved };
+        });
+      });
+      this.publish(id);
+
+      return saved;
+    } finally {
+      void this.maintainAttachments(id);
+    }
+  }
+
+  async discardRecording(id: string): Promise<void> {
+    await this.storage.change(id, 'discardRecording', ({ record }) => {
+      const { recording: _recording, ...draft } = record.draft;
+
+      record.draft = { ...draft, revision: record.draft.revision + 1 };
+    });
+    this.publish(id);
+    void this.maintainAttachments(id);
+  }
+
+  async sendRecording(id: string, onPrepared: (id: string) => void): Promise<void> {
+    await this.tracked(async () => {
+      const service = this.device?.attachments;
+
+      if (!service) {
+        throw new DeviceError('UNSUPPORTED');
+      }
+
+      const clientId = service.createMessageId();
+      let pending: PendingMessage | undefined;
+
+      await this.storage.change(id, 'prepareRecording', ({ record }) => {
+        const recording = record.draft.recording;
+
+        if (!record.permissions?.can_send || !recording) {
+          throw new DeviceError('INVALID_STATE');
+        }
+
+        const { ref, name, size, presentation, reply } = recording;
+
+        pending = {
+          format_version: 2,
+          client_message_id: clientId,
+          operation: 'send',
+          content: {
+            kind: 'text',
+            text: presentation === 'voice' ? 'Голосовое сообщение' : 'Видеосообщение',
+          },
+          composition: [{ kind: 'file', ref, name, size, presentation }],
+          reply,
+          created_at: new Date().toISOString(),
+          state: 'prepared',
+          error: null,
+        };
+        record.outbox.push(pending);
+        const { recording: _recording, ...draft } = record.draft;
+
+        record.draft = {
+          ...draft,
+          revision: draft.revision + 1,
+          reply_to:
+            JSON.stringify(draft.reply_to) === JSON.stringify(reply) ? null : draft.reply_to,
+        };
+      });
+      this.publish(id);
+      this.sendPrepared(clientId, onPrepared);
+      await this.attempt(id, pending!);
+    });
+  }
+
+  async sendComposition(
+    id: string,
+    revision: number,
+    onPrepared: (id: string) => void,
+  ): Promise<void> {
+    await this.tracked(async () => {
+      const service = this.device?.attachments;
+
+      if (!service) {
+        throw new DeviceError('UNSUPPORTED');
+      }
+
+      const clientId = service.createMessageId();
+      let pending: PendingMessage | undefined;
+
+      await this.storage.change(id, 'prepareSend', ({ record }) => {
+        if (!record.permissions?.can_send || record.draft.revision !== revision) {
+          throw new StorageError('STORAGE_CONFLICT');
+        }
+
+        const parts = [...(record.draft.composition ?? [])];
+
+        if (record.draft.text.trim()) {
+          parts.push({ kind: 'text', text: record.draft.text });
+        }
+
+        const issue = validateComposition(parts);
+
+        if (issue || !parts.length) {
+          throw new CompositionError(issue ?? 'Пустое сообщение');
+        }
+
+        const texts = parts.filter((p) => p.kind === 'text').map((p) => p.text);
+        const content: MessageInput = texts.length
+          ? { kind: 'text', text: Array.from(texts.join('\n')).slice(0, 4000).join('') }
+          : (parts.find((p) => p.kind === 'sticker') ?? {
+              kind: 'text',
+              text: parts.length === 1 ? 'Файл' : 'Вложения: ' + parts.length,
+            });
+
+        pending = {
+          client_message_id: clientId,
+          operation: 'send',
+          content,
+          composition: parts,
+          reply: record.draft.reply_to,
+          created_at: new Date().toISOString(),
+          state: 'prepared',
+          error: null,
+        };
+        record.outbox.push(pending);
+        record.draft = { text: '', revision: revision + 1, reply_to: null };
+      });
+      this.publish(id);
+      this.sendPrepared(clientId, onPrepared);
+      await this.attempt(id, pending!);
+    });
+  }
+
+  private async sendParts(
+    id: string,
+    pending: PendingMessage,
+    signal: AbortSignal,
+  ): Promise<{ message: MessageDto }> {
+    const service = this.device?.attachments;
+
+    if (!service) {
+      throw new DeviceError('UNSUPPORTED');
+    }
+
+    const local = pending.composition!;
+    let index = 0;
+    const message = {
+      client_message_id: pending.client_message_id,
+      reply_to: pending.reply
+        ? { message_id: pending.reply.message_id, expected_version: pending.reply.version }
+        : null,
+      parts: local.map((p) =>
+        p.kind === 'file'
+          ? {
+              kind: 'attachment' as const,
+              index: index++,
+              ...(p.presentation ? { presentation: p.presentation } : {}),
+            }
+          : p,
+      ),
+    };
+    const files = local.filter((p) => p.kind === 'file');
+
+    return this.request((api) =>
+      files.length
+        ? service.send(api, id, message, files, signal)
+        : api.dialogsSendMessage({ path: { dialog_id: id }, body: message, signal }),
+    );
+  }
+
+  private revokeAttachmentAccess(id: string): void {
+    this.attachmentScopes.get(id)?.controller.abort();
+    this.attachmentScopes.delete(id);
+  }
+
+  attachmentReader(message: DialogMessage, index: number): AttachmentReader {
+    const file = message.attachments?.[index];
+
+    if (!file) {
+      throw new DeviceError('INVALID_ARGUMENT');
+    }
+
+    let scope = this.attachmentScopes.get(message.dialog_id);
+
+    if (!scope || scope.signal.aborted) {
+      const controller = new AbortController();
+
+      scope = { controller, signal: AbortSignal.any([controller.signal, this.networkSignal]) };
+      this.attachmentScopes.set(message.dialog_id, scope);
+    }
+
+    const scopeSignal = scope.signal;
+    const path = {
+      dialog_id: message.dialog_id,
+      message_id: message.message_id,
+      attachment_id: file.id,
+    };
+    const combine = (signal: AbortSignal): AbortSignal => AbortSignal.any([signal, scopeSignal]);
+
+    return {
+      scope: scopeSignal,
+      playbackRange: (start, end, signal) =>
+        this.request(async (api) => {
+          const result = await api.dialogsAttachmentPlayback({
+            path,
+            headers: { Range: `bytes=${start}-${end}` },
+            signal: combine(signal),
+          });
+
+          return { ...result, data: result };
+        }),
+      metadata: (signal) =>
+        this.request((api) => api.dialogsAttachmentMedia({ path, signal: combine(signal) })),
+      image: (variant, signal) =>
+        this.request(async (api) => {
+          const result = await (variant === 'thumbnail'
+            ? api.dialogsAttachmentPreview({ path, signal: combine(signal) })
+            : api.dialogsAttachmentDisplay({ path, signal: combine(signal) }));
+
+          return { ...result, data: result };
+        }),
+      range: (start, end, signal) =>
+        this.request(async (api) => {
+          const result = await api.dialogsAttachmentDownload({
+            path,
+            headers: { Range: `bytes=${start}-${end}` },
+            signal: combine(signal),
+          });
+
+          return { ...result, data: result };
+        }),
+    };
+  }
+
+  async download(message: DialogMessage, index: number, signal: AbortSignal): Promise<void> {
+    const service = this.device?.attachments;
+    const file = message.attachments?.[index];
+
+    if (!file || !service) {
+      throw new DeviceError('UNSUPPORTED');
+    }
+
+    const combined = AbortSignal.any([signal, this.networkSignal]);
+    const path = {
+      dialog_id: message.dialog_id,
+      message_id: message.message_id,
+      attachment_id: file.id,
+    };
+
+    await service.download(
+      (range) =>
+        this.request(async (api) => {
+          const result = await api.dialogsAttachmentDownload({
+            path,
+            headers: range ? { Range: range } : {},
+            signal: combined,
+          });
+
+          return { ...result, data: result };
+        }),
+      file,
+      combined,
+    );
   }
 
   async draft(id: string, text: string, expectedRevision: number): Promise<number> {
@@ -1202,7 +1728,10 @@ export class DialogRuntime {
       const pending = record.outbox.find((value): boolean => value.client_message_id === clientId);
 
       if (pending) {
-        if ((pending.operation === 'forward' || pending.reply) && pending.state === 'unknown') {
+        if (
+          (pending.composition || pending.operation === 'forward' || pending.reply) &&
+          pending.state !== 'rejected'
+        ) {
           const resolved = await this.resolveForward(id, pending);
 
           if (resolved) {
@@ -1238,7 +1767,7 @@ export class DialogRuntime {
       );
       const { message: resultMessage4 } = result;
 
-      const message = networkMessage(resultMessage4);
+      const message = this.clientMessage(resultMessage4);
 
       if (message.dialog_id !== id || message.message_id !== messageId) {
         throw new StorageError('INVALID_PAGE');
@@ -1257,7 +1786,7 @@ export class DialogRuntime {
     const dialog = dialogSchema.parse(value);
 
     if (dialog.last_message && value && typeof value === 'object' && 'last_message' in value) {
-      dialog.last_message = networkMessage(value.last_message);
+      dialog.last_message = this.clientMessage(value.last_message);
     }
 
     return dialog;
@@ -1330,6 +1859,43 @@ export class DialogRuntime {
     });
   }
 
+  async discardPending(id: string, clientId: string): Promise<void> {
+    return this.tracked(async () => {
+      const remove = async (): Promise<void> => {
+        this.signal.throwIfAborted();
+
+        await this.storage.change(id, 'markAttempt', ({ record }) => {
+          const pending = record.outbox.find((item) => item.client_message_id === clientId);
+
+          if (
+            pending &&
+            (this.sending.has(clientId) ||
+              (pending.state !== 'unknown' && pending.state !== 'rejected'))
+          ) {
+            throw new StorageError('STORAGE_CONFLICT');
+          }
+
+          record.outbox = record.outbox.filter((item) => item.client_message_id !== clientId);
+        });
+        this.publish(id);
+      };
+      const { record } = await this.storage.read(id);
+      const pending = record.outbox.find((item) => item.client_message_id === clientId);
+
+      if (this.sending.has(clientId)) {
+        throw new StorageError('STORAGE_CONFLICT');
+      }
+
+      if (pending?.composition && this.device?.attachments) {
+        await this.device.attachments.withCopies('upload-' + clientId, remove);
+      } else {
+        await remove();
+      }
+
+      await this.maintainAttachments(id);
+    });
+  }
+
   async discardRejectedForward(id: string, clientId: string): Promise<void> {
     await this.storage.change(id, 'discardForward', ({ record }) => {
       const pending = record.outbox.find((item) => item.client_message_id === clientId);
@@ -1351,7 +1917,7 @@ export class DialogRuntime {
           signal: this.networkSignal,
         }),
       );
-      const message = networkMessage(input);
+      const message = this.clientMessage(input);
 
       if (
         message.dialog_id !== id ||
@@ -1369,6 +1935,10 @@ export class DialogRuntime {
         );
       });
       this.publish(id);
+
+      if (pending.composition) {
+        void this.maintainAttachments(id);
+      }
 
       return true;
     } catch (error) {
@@ -1419,7 +1989,7 @@ export class DialogRuntime {
               signal: this.networkSignal,
             }),
           );
-          const updated = networkMessage(result);
+          const updated = this.clientMessage(result);
 
           if (updated.dialog_id !== id || updated.message_id !== message.message_id) {
             throw new StorageError('INVALID_PAGE');
@@ -1480,7 +2050,7 @@ export class DialogRuntime {
         );
         const { message: resultMessage5 } = result;
 
-        const updated = networkMessage(resultMessage5);
+        const updated = this.clientMessage(resultMessage5);
 
         if (updated.dialog_id !== id || updated.message_id !== message.message_id) {
           throw new StorageError('INVALID_PAGE');
@@ -1503,11 +2073,31 @@ export class DialogRuntime {
   private sending = new Set<string>();
 
   private async attempt(id: string, pending: PendingMessage): Promise<void> {
+    if (pending.composition && this.device?.attachments) {
+      return this.device.attachments.withCopies('upload-' + pending.client_message_id, async () => {
+        const { record: latest } = await this.storage.read(id);
+        const row = latest.outbox.find((p) => p.client_message_id === pending.client_message_id);
+
+        if (row) {
+          await this.performAttempt(id, row);
+        }
+      });
+    }
+
+    return this.performAttempt(id, pending);
+  }
+
+  private async performAttempt(id: string, pending: PendingMessage): Promise<void> {
     if (this.sending.has(pending.client_message_id)) {
       return;
     }
 
     this.sending.add(pending.client_message_id);
+    const upload = new AbortController();
+
+    if (pending.composition) {
+      this.uploadAttempts.set(pending.client_message_id, upload);
+    }
 
     try {
       if (Date.now() < this.sendUntil) {
@@ -1527,37 +2117,57 @@ export class DialogRuntime {
         stored.error = null;
       });
       this.publish(id);
-      const { message: resultMessage } =
-        pending.operation === 'forward'
-          ? await this.request((api) =>
-              api.dialogsMessageForward({
-                path: { dialog_id: id },
-                body: {
-                  client_message_id: pending.client_message_id,
-                  source_dialog_id: pending.source_dialog_id!,
-                  source_message_id: pending.source_message_id!,
-                  expected_source_version: pending.expected_source_version!,
-                },
-                signal: this.networkSignal,
-              }),
-            )
-          : await this.request((api): ReturnType<typeof api.dialogsSendMessage> =>
-              api.dialogsSendMessage({
-                path: { dialog_id: id },
-                body: {
-                  client_message_id: pending.client_message_id,
-                  content: pending.content,
-                  reply_to: pending.reply
-                    ? {
-                        message_id: pending.reply.message_id,
-                        expected_version: pending.reply.version,
-                      }
-                    : null,
-                },
-                signal: this.networkSignal,
-              }),
-            );
-      const message = networkMessage(resultMessage);
+      let result: { message: MessageDto };
+
+      if (pending.operation === 'forward') {
+        result = await this.request((api) =>
+          api.dialogsMessageForward({
+            path: { dialog_id: id },
+            body: {
+              client_message_id: pending.client_message_id,
+              source_dialog_id: pending.source_dialog_id!,
+              source_message_id: pending.source_message_id!,
+              expected_source_version: pending.expected_source_version!,
+            },
+            signal: this.networkSignal,
+          }),
+        );
+      } else if (pending.composition) {
+        result = await this.sendParts(
+          id,
+          pending,
+          AbortSignal.any([upload.signal, this.networkSignal]),
+        );
+      } else {
+        result = await this.request((api): ReturnType<typeof api.dialogsSendMessage> =>
+          api.dialogsSendMessage({
+            path: { dialog_id: id },
+            body: {
+              client_message_id: pending.client_message_id,
+              content: pending.content,
+              reply_to: pending.reply
+                ? {
+                    message_id: pending.reply.message_id,
+                    expected_version: pending.reply.version,
+                  }
+                : null,
+            },
+            signal: this.networkSignal,
+          }),
+        );
+      }
+
+      const { message: resultMessage } = result;
+      const message = this.clientMessage(resultMessage);
+
+      if (
+        pending.composition &&
+        (message.dialog_id !== id ||
+          message.sender_id !== this.scope.accountId ||
+          message.client_message_id !== pending.client_message_id)
+      ) {
+        throw new StorageError('INVALID_PAGE');
+      }
 
       await this.storage.change(id, 'commitSent', (value): void => {
         value.messages = mergeMessages(value.messages, [message]);
@@ -1583,7 +2193,11 @@ export class DialogRuntime {
 
             if (stored) {
               stored.state =
-                error instanceof ApiError && error.status < 500 ? 'rejected' : 'unknown';
+                error instanceof ApiError &&
+                error.status < 500 &&
+                error.code !== 'DIALOGS_UPLOAD_IN_PROGRESS'
+                  ? 'rejected'
+                  : 'unknown';
               stored.error = dialogError(error);
               stored.reply_conflict =
                 error instanceof ApiError &&
@@ -1598,6 +2212,11 @@ export class DialogRuntime {
       throw error;
     } finally {
       this.sending.delete(pending.client_message_id);
+      this.uploadAttempts.delete(pending.client_message_id);
+
+      if (pending.composition) {
+        void this.maintainAttachments(id, upload.signal.aborted);
+      }
     }
   }
 
@@ -1709,6 +2328,7 @@ export class DialogRuntime {
     }
 
     this.controller.abort();
+    this.attachmentScopes.clear();
 
     for (const finished of this.getFinished) {
       finished();

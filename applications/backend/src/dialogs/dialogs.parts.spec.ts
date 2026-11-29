@@ -14,6 +14,48 @@ import {
 const error = new ErrorService();
 
 describe('Attachment message boundaries', (): void => {
+  it('keeps recorded presentation canonical and isolated from ordinary composition', (): void => {
+    for (const presentation of ['voice', 'video_note'] as const) {
+      const parts = [{ kind: 'attachment', index: 0, presentation }];
+
+      expect(partsValue(parts, 1, error)).toEqual(parts);
+      expect(projectContent(partsValue(parts, 1, error))).toEqual({
+        kind: 'text',
+        text: presentation === 'voice' ? 'Голосовое сообщение' : 'Видеосообщение',
+      });
+      expect(() => partsValue(parts, 1, error, false)).toThrow();
+      expect(() => partsValue([...parts, { kind: 'text', text: 'Caption' }], 1, error)).toThrow();
+      expect(() => partsValue(parts, 2, error)).toThrow();
+    }
+
+    expect(() =>
+      partsValue([{ kind: 'attachment', index: 0, presentation: 'music' }], 1, error),
+    ).toThrow();
+  });
+
+  it('authenticates the recorded manifest presentation without altering v1', (): void => {
+    const item = {
+      id: randomUUID(),
+      file_id: randomUUID(),
+      manifest_id: randomUUID(),
+      name: 'recording.webm',
+      size: 3,
+    };
+    const manifest = {
+      version: 2,
+      file_id: item.file_id,
+      size: 3,
+      block_size: FILE_BLOCK_BYTES,
+      blocks: [{ id: randomUUID(), size: 3 }],
+      presentation: 'voice',
+    };
+    const bytes = Buffer.from(JSON.stringify(manifest));
+
+    expect(manifestValue(bytes, item, 'voice')).toEqual(manifest);
+    expect(() => manifestValue(bytes, item, 'video_note')).toThrow();
+    expect(() => manifestValue(bytes, item, null)).toThrow();
+  });
+
   it('preserves legacy content and arbitrary part order with exactly one reference per file', (): void => {
     const text = { kind: 'text', text: 'Привет' };
 

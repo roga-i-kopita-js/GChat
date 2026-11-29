@@ -217,7 +217,7 @@ export class DialogBootstrap {
         },
         { signal },
       );
-    const runtime = new DialogRuntime(storage.scope, storage, request);
+    const runtime = new DialogRuntime(storage.scope, storage, request, this.device);
 
     runtime.start(
       embedded

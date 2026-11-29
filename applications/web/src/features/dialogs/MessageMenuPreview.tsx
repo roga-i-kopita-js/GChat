@@ -1,6 +1,6 @@
 import type { JSX } from 'react';
 
-import { type DialogMessage, isStickerId } from '../../shared/dialogs/model';
+import { type DialogMessage, isStickerId, partLabels } from '../../shared/dialogs/model';
 import { time } from './format';
 import { MessageDeliveryStatus } from './MessageDeliveryStatus';
 import { ReplyQuote } from './ReplyQuote';
@@ -17,7 +17,9 @@ export function MessageMenuPreview({
 }): JSX.Element {
   let content: JSX.Element;
 
-  if (message.content.kind === 'text') {
+  if (message.attachments?.length || (message.parts?.length ?? 0) > 1) {
+    content = <span className="dialog-message-text">{partLabels(message).join('\n')}</span>;
+  } else if (message.content.kind === 'text') {
     content = <span className="dialog-message-text">{message.content.text}</span>;
   } else if (isStickerId(message.content.sticker_id)) {
     content = (
