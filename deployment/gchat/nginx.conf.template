@@ -31,7 +31,10 @@ server {
         return 413 '{"error":{"code":"PAYLOAD_TOO_LARGE","message":"Размер запроса превышает допустимый."}}';
     }
     location ~ ^/api/dialogs/[^/]+/messages/?$ {
-        client_max_body_size 64k;
+        # Full multipart budget; backend keeps the separate 64 KiB JSON limit.
+        client_max_body_size 100131072;
+        proxy_request_buffering off;
+        proxy_http_version 1.1;
         error_page 413 = @payload_too_large;
         rewrite ^/api/(.*)$ /$1 break;
         proxy_pass http://127.0.0.1:${GCHAT_HTTP_PORT};

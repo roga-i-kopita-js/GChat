@@ -367,6 +367,34 @@ try {
     can_read: true,
     can_send: true,
   });
+
+  // Storage is disabled in this smoke: a multipart larger than the JSON budget
+  // must reach backend admission and return its 503, rather than nginx's 413.
+  const recording = new FormData();
+
+  recording.append(
+    'message',
+    JSON.stringify({
+      client_message_id: randomUUID(),
+      parts: [{ kind: 'attachment', index: 0, presentation: 'video_note' }],
+    }),
+  );
+  recording.append('files', new Blob([new Uint8Array(420_000)]), 'smoke.webm');
+  const { access_token: uploadToken } = tokens;
+  const upload = await fetch(base + '/api' + path + '/messages', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + uploadToken },
+    body: recording,
+    signal: AbortSignal.timeout(10000),
+  });
+
+  const { status: uploadStatus, headers: uploadHeaders, json: uploadJson } = upload;
+
+  assert.equal(uploadStatus, 503);
+  assert.equal(uploadHeaders.get('cache-control'), 'no-store');
+  const { error: uploadError } = await uploadJson.bind(upload)();
+
+  assert.equal(uploadError.code, 'SERVICE_UNAVAILABLE');
   const huge = JSON.stringify({ ...body, content: { kind: 'text', text: 'x'.repeat(70000) } });
 
   for (const compressed of [false, true]) {
