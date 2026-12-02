@@ -29,6 +29,9 @@ export type CallsClient = Pick<
   setAudioOutput?: GChatClient['setAudioOutput'];
   testSound?: GChatClient['testSound'];
   preparePlayback?: GChatClient['preparePlayback'];
+  callVisibilityChanged?: GChatClient['callVisibilityChanged'];
+  recoverMicrophone?: GChatClient['recoverMicrophone'];
+  prepareScreenWakeLock?: GChatClient['prepareScreenWakeLock'];
   setMuted?(muted: boolean): Promise<void>;
 };
 
@@ -44,6 +47,7 @@ export class NativeCallsClient implements CallsClient {
     error: null,
     audioBlocked: false,
     screenWakeLockWarning: false,
+    microphoneWarning: null,
     audible: true,
     media: 'native',
     stats: { relay: false, sent: 0, received: 0 },

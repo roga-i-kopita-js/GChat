@@ -139,6 +139,7 @@ export interface CallPresentationState {
   error: string | null;
   audioBlocked: boolean;
   screenWakeLockWarning: boolean;
+  microphoneWarning: string | null;
   audible: boolean;
   media: string;
   stats: { relay: boolean; sent: number; received: number };

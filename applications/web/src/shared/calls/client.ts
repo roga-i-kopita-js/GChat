@@ -31,6 +31,7 @@ export interface ClientState {
   busy: boolean;
   error: string | null;
   audioBlocked: boolean;
+  microphoneWarning: string | null;
   screenWakeLockWarning: boolean;
   audible: boolean;
   media: string;
@@ -46,6 +47,7 @@ const initial: ClientState = {
   busy: false,
   error: null,
   audioBlocked: false,
+  microphoneWarning: null,
   screenWakeLockWarning: false,
   audible: false,
   media: 'new',
@@ -60,6 +62,7 @@ const stateSchema = z.object({
   busy: z.boolean(),
   error: z.string().nullable(),
   audioBlocked: z.boolean(),
+  microphoneWarning: z.string().nullable().default(null),
   screenWakeLockWarning: z.boolean().default(false),
   audible: z.boolean(),
   media: z.string(),
@@ -133,6 +136,7 @@ export class GChatClient {
   private state: ClientState = initial;
   private listeners = new Set<() => void>();
   private lastFailure: unknown = null;
+  private screenPreparation?: { token: symbol; matches(call: Call | null): boolean };
   private screenWakeLock = new CallScreenWakeLock((unavailable): void => {
     if (this.state.screenWakeLockWarning !== unavailable) {
       this.set({ screenWakeLockWarning: unavailable });
@@ -165,6 +169,9 @@ export class GChatClient {
   });
   private bridgeRemoteAudio = false;
   private stream?: MediaStream;
+  private microphoneRequest?: Promise<void>;
+  private playbackWasBackgrounded = false;
+  private playbackGeneration = 0;
   private mediaEpoch = 0;
   private pc?: RTCPeerConnection;
   private audio?: HTMLAudioElement;
@@ -218,12 +225,49 @@ export class GChatClient {
     this.transport.changed();
   }
 
-  private syncScreenWakeLock(): void {
-    const { owner, selected, call } = this.state;
+  prepareScreenWakeLock(peerId: string, incomingCallId?: string): () => void {
+    const previous = this.state.call?.call_id;
+    const token = Symbol();
 
-    this.screenWakeLock.setCall(
-      owner && selected && this.stream && call && call.state !== 'ended' ? call.call_id : null,
-    );
+    this.screenPreparation = {
+      token,
+      matches: (call) => {
+        if (incomingCallId) {
+          return call?.call_id === incomingCallId && call.state !== 'ended';
+        }
+
+        return (
+          !call ||
+          (call.state === 'ended' ? call.call_id === previous : call.recipient_id === peerId)
+        );
+      },
+    };
+    this.syncScreenWakeLock();
+
+    return (): void => {
+      if (this.screenPreparation?.token === token) {
+        this.screenPreparation = undefined;
+        this.syncScreenWakeLock();
+      }
+    };
+  }
+
+  private syncScreenWakeLock(): void {
+    const { owner, connection, selected, call } = this.state;
+    const localCall =
+      owner && selected && this.stream && call && call.state !== 'ended' ? call.call_id : null;
+
+    if (!owner || connection !== 'online' || !this.screenPreparation?.matches(call)) {
+      this.screenPreparation = undefined;
+    }
+
+    const preparation = this.screenPreparation?.token;
+
+    if (localCall) {
+      this.screenPreparation = undefined;
+    }
+
+    this.screenWakeLock.setCall(localCall, preparation);
   }
 
   private syncRingback(): void {
@@ -651,38 +695,144 @@ export class GChatClient {
   private async microphone(): Promise<void> {
     this.audioPreparation.stop();
 
+    if (this.stream?.getAudioTracks().some((track) => track.readyState === 'live')) {
+      return;
+    }
+
+    const request = (this.microphoneRequest ??= this.captureMicrophone());
+
+    try {
+      await request;
+    } finally {
+      if (this.microphoneRequest === request) {
+        this.microphoneRequest = undefined;
+      }
+    }
+  }
+
+  private async captureMicrophone(): Promise<void> {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('Для микрофона нужен HTTPS или localhost.');
     }
 
-    if (this.stream) {
+    const epoch = this.mediaEpoch;
+    const previous = this.stream;
+    const pc = this.pc;
+    const callId = this.state.call?.call_id;
+    const current = (): boolean =>
+      epoch === this.mediaEpoch &&
+      this.state.owner &&
+      (!pc ||
+        (this.pc === pc &&
+          this.state.selected &&
+          this.state.call?.call_id === callId &&
+          this.state.call?.state !== 'ended'));
+
+    let stream: MediaStream;
+
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+        video: false,
+      });
+    } catch (cause) {
+      throw new Error(audioError(cause));
+    }
+
+    try {
+      if (!current()) {
+        throw new ClientError('CANCELLED', 'Действие отменено');
+      }
+
+      const track = stream.getAudioTracks().find((item) => item.readyState === 'live');
+
+      if (!track) {
+        throw new Error('Микрофон не передал активную аудиодорожку.');
+      }
+
+      if (pc) {
+        const sender = pc.getSenders().find((item) => item.track?.kind === 'audio');
+
+        if (!sender) {
+          throw new Error('Не удалось подключить микрофон к звонку.');
+        }
+
+        // Mute can change while WebRTC is installing the new track.
+        track.enabled = false;
+        await sender.replaceTrack(track);
+
+        if (!current()) {
+          throw new ClientError('CANCELLED', 'Действие отменено');
+        }
+      }
+
+      track.enabled = !this.state.muted;
+      this.stream = stream;
+    } finally {
+      const unused = this.stream === stream ? previous : stream;
+
+      for (const track of unused?.getTracks() ?? []) {
+        track.stop();
+      }
+    }
+
+    this.set({ microphoneWarning: null });
+  }
+
+  private hasLocalConversation(): boolean {
+    const { owner, selected, call } = this.state;
+
+    return owner && selected && (call?.state === 'active' || call?.state === 'connecting');
+  }
+
+  async recoverMicrophone(): Promise<void> {
+    if (!this.hasLocalConversation() || !this.pc || !this.stream || document.hidden) {
       return;
     }
 
     const epoch = this.mediaEpoch;
-    const stream = await (async () => {
-      try {
-        return await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true },
-          video: false,
-        });
-      } catch (cause) {
-        throw new Error(audioError(cause));
+    const callId = this.state.call?.call_id;
+
+    try {
+      await this.microphone();
+    } catch (cause) {
+      if (
+        epoch === this.mediaEpoch &&
+        callId === this.state.call?.call_id &&
+        this.hasLocalConversation()
+      ) {
+        this.set({ microphoneWarning: errorMessage(cause, 'Проверьте доступ к микрофону.') });
       }
-    })();
+    }
+  }
 
-    if (epoch !== this.mediaEpoch) {
-      const { getTracks: streamGetTracks } = stream;
+  callVisibilityChanged(hidden: boolean): void {
+    if (hidden) {
+      this.playbackWasBackgrounded = true;
 
-      for (const track of streamGetTracks.bind(stream)()) {
-        track.stop();
-      }
-
-      throw new ClientError('CANCELLED', 'Действие отменено');
+      return;
     }
 
-    this.stream = stream;
-    this.syncScreenWakeLock();
+    if (!this.hasLocalConversation()) {
+      return;
+    }
+
+    if (this.audio?.srcObject) {
+      if (this.bridgeRemoteAudio) {
+        this.resetBackgroundPlayback();
+      }
+
+      void this.playAudio();
+    }
+
+    void this.recoverMicrophone();
+  }
+
+  private resetBackgroundPlayback(): void {
+    if (this.playbackWasBackgrounded) {
+      this.playbackWasBackgrounded = false;
+      this.releaseRingtone();
+    }
   }
 
   private async ensurePeer(): Promise<void> {
@@ -1107,12 +1257,14 @@ export class GChatClient {
   }
 
   async preparePlayback(): Promise<void> {
+    this.resetBackgroundPlayback();
+    const generation = this.playbackGeneration;
     const epoch = this.mediaEpoch;
 
     try {
       await this.startContextOutput();
     } catch {
-      if (epoch === this.mediaEpoch) {
+      if (epoch === this.mediaEpoch && generation === this.playbackGeneration) {
         this.set({ audioBlocked: true });
       }
     }
@@ -1201,14 +1353,25 @@ export class GChatClient {
     const audio = this.audio;
     const stream = audio?.srcObject;
     const epoch = this.mediaEpoch;
+    const generation = this.playbackGeneration;
     const current = (): boolean =>
-      epoch === this.mediaEpoch && this.audio === audio && audio?.srcObject === stream;
+      epoch === this.mediaEpoch &&
+      generation === this.playbackGeneration &&
+      this.audio === audio &&
+      audio?.srcObject === stream;
 
     try {
-      const [, started] = await Promise.all([
+      const playback = Promise.all([
         stream ? audio?.play() : undefined,
         this.bridgeRemoteAudio ? this.startContextOutput() : true,
       ]);
+
+      // A suspended context can leave resume() pending until the next tap.
+      if (stream && this.bridgeRemoteAudio && this.audioContext?.state !== 'running') {
+        this.set({ audioBlocked: true });
+      }
+
+      const [, started] = await playback;
 
       if (!current() || !started) {
         return;
@@ -1371,6 +1534,8 @@ export class GChatClient {
   }
 
   private disposeMedia(): void {
+    this.microphoneRequest = undefined;
+    this.screenPreparation = undefined;
     this.ringback.stop();
     this.audioPreparation.stop();
     this.mediaEpoch++;
@@ -1412,6 +1577,7 @@ export class GChatClient {
     this.descriptionSent = false;
     this.set({
       muted: false,
+      microphoneWarning: null,
       media: 'new',
       audioBlocked: false,
       stats: { sent: 0, received: 0, relay: false },
@@ -1419,6 +1585,7 @@ export class GChatClient {
   }
 
   private releaseRingtone(): void {
+    this.playbackGeneration++;
     this.ringback.stop();
     const context = this.audioContext;
 

@@ -39,7 +39,9 @@ it.each([false, true])(
         getUserMedia: async (): Promise<object> => {
           const stop = stops[captures++];
 
-          return { getTracks: (): object[] => [{ stop }] };
+          const track = { kind: 'audio', readyState: 'live', enabled: true, stop };
+
+          return { getTracks: () => [track], getAudioTracks: () => [track] };
         },
       },
     });

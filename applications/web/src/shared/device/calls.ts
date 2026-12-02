@@ -133,12 +133,16 @@ export class DeviceCalls implements CallsService {
 
   private async action(
     operation: string,
-    run: () => Promise<void>,
+    run: (prepareScreen: (peerId: string, incomingCallId?: string) => void) => Promise<void>,
     options?: CallOptions,
   ): Promise<void> {
     let acquired = false;
+    let finishScreenPreparation: (() => void) | undefined;
     const token = Symbol();
     const signal = this.signal();
+    const prepareScreen = (peerId: string, incomingCallId?: string): void => {
+      finishScreenPreparation = this.client.prepareScreenWakeLock?.(peerId, incomingCallId);
+    };
     const epoch = nativeRuntime.getSnapshot().epoch;
     const callId = this.client.getSnapshot().call?.call_id;
     const current = (): boolean =>
@@ -154,7 +158,7 @@ export class DeviceCalls implements CallsService {
       this.sync();
       this.commandFailure = null;
       this.client.clearError();
-      await cancellable(run, options, this.signal());
+      await cancellable(() => run(prepareScreen), options, signal);
 
       if (this.client.getSnapshot().error) {
         throw deviceFailure(this.client.getLastFailure(), 'calls', operation);
@@ -169,6 +173,8 @@ export class DeviceCalls implements CallsService {
 
       throw error;
     } finally {
+      finishScreenPreparation?.();
+
       if (acquired && this.actionToken === token) {
         this.actionToken = null;
         this.acting = false;
@@ -180,7 +186,7 @@ export class DeviceCalls implements CallsService {
   dial(peerId: string, options?: CallOptions): Promise<void> {
     return this.action(
       'dial',
-      async (): Promise<void> => {
+      async (prepareScreen): Promise<void> => {
         if (!z.string().uuid().safeParse(peerId).success) {
           throw new DeviceError('INVALID_ARGUMENT');
         }
@@ -191,6 +197,7 @@ export class DeviceCalls implements CallsService {
           throw new DeviceError('BUSY');
         }
 
+        prepareScreen(peerId);
         const playback = this.client.preparePlayback?.();
         const { outcome: preparedOutcome } = await this.bridge.execute({
           command: 'call.prepareOutgoing',
@@ -216,17 +223,17 @@ export class DeviceCalls implements CallsService {
   accept(options?: CallOptions): Promise<void> {
     return this.action(
       'accept',
-      async (): Promise<void> => {
+      async (prepareScreen): Promise<void> => {
         const call = this.client.getSnapshot().call;
 
         if (!call || call.state !== 'ringing' || call.recipient_id !== this.identityId()) {
           throw new DeviceError('INVALID_STATE');
         }
 
-        const playback = this.client.preparePlayback?.();
-
+        prepareScreen(call.caller_id, call.call_id);
+        // Autoplay can remain pending until another tap. Keep call controls usable.
+        void this.client.preparePlayback?.();
         await this.client.accept();
-        await playback;
       },
       options,
     );
@@ -277,7 +284,14 @@ export class DeviceCalls implements CallsService {
 
     await cancellable(
       async (): Promise<void> => {
-        await Promise.all([this.client.enableRingtone(), this.client.playAudio()]);
+        const { call, selected, microphoneWarning } = this.client.getSnapshot();
+        const conversation = selected && (call?.state === 'active' || call?.state === 'connecting');
+
+        await Promise.all([
+          conversation ? undefined : this.client.enableRingtone(),
+          this.client.playAudio(),
+          microphoneWarning ? this.client.recoverMicrophone?.() : undefined,
+        ]);
 
         if (this.client.getSnapshot().audioBlocked) {
           throw new DeviceError('DEVICE_UNAVAILABLE');

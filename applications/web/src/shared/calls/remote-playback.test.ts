@@ -219,3 +219,23 @@ it('prepares browser playback before outgoing microphone preparation resolves', 
   expect(dial).toHaveBeenCalledOnce();
   client.releaseRingtone();
 });
+
+it('rebuilds the backgrounded output and applies the selected route from the answer gesture', async () => {
+  const { client, audios, context } = fixture();
+
+  await client.setAudioOutput('headset');
+  await client.preparePlayback();
+  client.callVisibilityChanged(true);
+  client.callVisibilityChanged(false);
+  expect(context.close).not.toHaveBeenCalled();
+
+  const ready = client.preparePlayback();
+
+  expect(context.close).toHaveBeenCalledOnce();
+  expect(audios[2].play).toHaveBeenCalledOnce();
+  expect(audios[2].setSinkId).toHaveBeenCalledWith('headset');
+  await ready;
+  await client.preparePlayback();
+  expect(context.close).toHaveBeenCalledOnce();
+  client.releaseRingtone();
+});

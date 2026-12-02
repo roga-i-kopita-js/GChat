@@ -327,6 +327,8 @@ export function createDevice<TOptions extends { fetch?: HttpRequest }, TClient>(
     },
   };
   const visibility = (): void => {
+    client.callVisibilityChanged?.(document.hidden);
+
     if (document.hidden) {
       client.audioPreparation?.stop();
     }

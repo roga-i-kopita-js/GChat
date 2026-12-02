@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GChatClient } from '../../shared/calls/client';
 import { CallScreenWakeLock } from '../../shared/calls/screen-wake-lock';
+import { DeviceCalls } from '../../shared/device/calls';
+import { DeviceError } from '../../shared/device/contract';
 
 vi.mock('../../shared/runtime/transport', (): object => ({
   browserTransport: { isUpdating: (): boolean => false, changed: (): void => {} },
@@ -24,14 +26,14 @@ class Sentinel extends EventTarget {
   });
 }
 
-function deferredGrant(): {
-  promise: Promise<Sentinel>;
-  resolve: (sentinel: Sentinel) => void;
+function deferredResult<T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
   reject: (cause: unknown) => void;
 } {
-  let resolve!: (sentinel: Sentinel) => void;
+  let resolve!: (value: T) => void;
   let reject!: (cause: unknown) => void;
-  const promise = new Promise<Sentinel>((grant, deny): void => {
+  const promise = new Promise<T>((grant, deny): void => {
     resolve = grant;
     reject = deny;
   });
@@ -111,7 +113,7 @@ describe('call screen wake lock', (): void => {
     async (action): Promise<void> => {
       const { lock, request, visibility, warning } = fixture();
       const sentinel = new Sentinel();
-      const deferred = deferredGrant();
+      const deferred = deferredResult<Sentinel>();
 
       request.mockReturnValueOnce(deferred.promise);
       lock.setCall('first');
@@ -171,7 +173,7 @@ describe('call screen wake lock', (): void => {
 
   it('ignores a late rejection from an old call', async (): Promise<void> => {
     const { lock, request, warning } = fixture();
-    const deferred = deferredGrant();
+    const deferred = deferredResult<Sentinel>();
 
     request.mockReturnValueOnce(deferred.promise);
     lock.setCall('first');
@@ -184,6 +186,126 @@ describe('call screen wake lock', (): void => {
 });
 
 describe('browser call ownership integration', (): void => {
+  const peer = '00000000-0000-4000-8000-000000000002';
+
+  function gestureFixture(): ReturnType<typeof fixture> & {
+    client: any;
+    calls: DeviceCalls;
+    execute: ReturnType<typeof vi.fn>;
+    controller: AbortController;
+  } {
+    const wake = fixture();
+    const client: any = new GChatClient();
+    const controller = new AbortController();
+    const execute = vi.fn();
+    const calls = new DeviceCalls(
+      client,
+      () => 'me',
+      { execute },
+      () => controller.signal,
+    );
+
+    client.set({ owner: true, connection: 'online' });
+    vi.spyOn(client, 'preparePlayback').mockResolvedValue(undefined);
+
+    return { ...wake, client, calls, execute, controller };
+  }
+
+  it.each([
+    ['dial', true],
+    ['dial', false],
+    ['accept', true],
+    ['accept', false],
+  ] as const)(
+    'requests during the %s gesture and transfers the lock (granted before selection: %s)',
+    async (operation, earlyGrant): Promise<void> => {
+      const { client, calls, execute, request } = gestureFixture();
+      const incoming = operation === 'accept';
+      const call = {
+        call_id: 'new',
+        state: 'ringing',
+        caller_id: incoming ? peer : 'me',
+        recipient_id: incoming ? 'me' : peer,
+      };
+      const grant = deferredResult<Sentinel>();
+      const ready = deferredResult<void>();
+      const sentinel = new Sentinel();
+
+      request.mockReturnValueOnce(grant.promise);
+      client.set({ call: incoming ? call : { call_id: 'old', state: 'ended' } });
+      execute.mockImplementation(async () => {
+        await ready.promise;
+
+        return { outcome: 'completed' };
+      });
+      vi.spyOn(client, incoming ? 'accept' : 'dial').mockImplementation(async () => {
+        await ready.promise;
+        client.stream = { getTracks: () => [] };
+        client.set({ selected: true, call: { ...call, state: 'active' } });
+      });
+      expect(request).not.toHaveBeenCalled();
+      const attempt = incoming ? calls.accept() : calls.dial(peer);
+
+      expect(request).toHaveBeenCalledExactlyOnceWith('screen');
+      expect(request.mock.invocationCallOrder[0]).toBeLessThan(
+        client.preparePlayback.mock.invocationCallOrder[0],
+      );
+
+      if (earlyGrant) {
+        grant.resolve(sentinel);
+        await grant.promise;
+      }
+
+      ready.resolve();
+      await attempt;
+
+      if (!earlyGrant) {
+        grant.resolve(sentinel);
+        await grant.promise;
+      }
+
+      expect(sentinel.release).not.toHaveBeenCalled();
+      expect(request).toHaveBeenCalledOnce();
+      client.disposeMedia();
+      expect(sentinel.release).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(['permission', 'abort', 'owner', 'stop'])(
+    'releases a late screen grant after %s interrupts outgoing preparation',
+    async (reason): Promise<void> => {
+      const { client, calls, execute, controller, request, visibility } = gestureFixture();
+      const grant = deferredResult<Sentinel>();
+      const ready = deferredResult<never>();
+      const sentinel = new Sentinel();
+
+      request.mockReturnValueOnce(grant.promise);
+      execute.mockReturnValueOnce(ready.promise);
+      const attempt = calls.dial(peer);
+      const rejected = expect(attempt).rejects.toBeInstanceOf(DeviceError);
+
+      if (reason === 'abort') {
+        controller.abort();
+        await rejected;
+      } else if (reason === 'permission') {
+        ready.reject(new DeviceError('PERMISSION_DENIED'));
+        await rejected;
+      } else if (reason === 'owner') {
+        client.set({ owner: false });
+      } else {
+        client.stopConnection();
+      }
+
+      grant.resolve(sentinel);
+      await vi.waitFor((): void => expect(sentinel.release).toHaveBeenCalledOnce());
+      visibility('hidden');
+      visibility('visible');
+      expect(request).toHaveBeenCalledOnce();
+      ready.reject(new DeviceError('CANCELLED'));
+      await rejected;
+    },
+  );
+
   function clientFixture(): { client: any; stop: ReturnType<typeof vi.fn> } {
     const client: any = new GChatClient();
     const stop = vi.fn();
@@ -267,7 +389,7 @@ describe('browser call ownership integration', (): void => {
     'cleans up runtime including pending grants: %s',
     async (pending): Promise<void> => {
       const { request, visibility } = fixture();
-      const deferred = deferredGrant();
+      const deferred = deferredResult<Sentinel>();
       const sentinel = new Sentinel();
       const client: any = new GChatClient();
 

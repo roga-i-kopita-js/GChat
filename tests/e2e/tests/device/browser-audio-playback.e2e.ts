@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test.use({ launchOptions: { args: ['--mute-audio'] } });
 
-test('the media-element profile decodes one incoming track through its shared output on two calls', async ({
+test('the media-element profile restores the microphone and decoded voice after background on two calls', async ({
   page,
 }) => {
   await page.route('**/audio-playback-probe', (route) =>
@@ -33,7 +33,14 @@ test('the media-element profile decodes one incoming track through its shared ou
     let sender: RTCPeerConnection;
     let receiver: RTCPeerConnection;
     let raw: HTMLAudioElement;
-    let analyser: AnalyserNode;
+    const analyser = sourceContext.createAnalyser();
+    let observed: MediaStream | null = null;
+    let observedSource: MediaStreamAudioSourceNode | undefined;
+    const microphone = (): MediaStream =>
+      new MediaStream([source.stream.getAudioTracks()[0].clone()]);
+
+    navigator.mediaDevices.getUserMedia = async () => microphone();
+    analyser.connect(sourceContext.destination);
     let selectedRaw = 0;
     const select = HTMLMediaElement.prototype.setSinkId;
 
@@ -91,7 +98,16 @@ test('the media-element profile decodes one incoming track through its shared ou
           };
         });
 
-        sender.addTrack(source.stream.getAudioTracks()[0], source.stream);
+        const outgoing = microphone();
+
+        client.pc = sender;
+        client.stream = outgoing;
+        client.state = {
+          ...client.getSnapshot(),
+          selected: true,
+          call: { call_id: 'test', state: 'active' },
+        };
+        sender.addTrack(outgoing.getAudioTracks()[0], outgoing);
         await sender.setLocalDescription(await sender.createOffer());
         await receiver.setRemoteDescription(sender.localDescription!);
         await Promise.all(
@@ -103,13 +119,6 @@ test('the media-element profile decodes one incoming track through its shared ou
           candidates.splice(0).map((candidate) => sender.addIceCandidate(candidate)),
         );
         await played;
-        const output = Reflect.get(Reflect.get(client, 'contextOutput'), 'audio');
-
-        analyser = sourceContext.createAnalyser();
-        sourceContext
-          .createMediaStreamSource(output.srcObject)
-          .connect(analyser)
-          .connect(sourceContext.destination);
         document.getElementById('start')!.dataset.ready = 'true';
       })();
     };
@@ -127,6 +136,13 @@ test('the media-element profile decodes one incoming track through its shared ou
           const values = new Float32Array(analyser.fftSize);
           const output = Reflect.get(Reflect.get(client, 'contextOutput'), 'audio');
 
+          if (output.srcObject !== observed) {
+            observedSource?.disconnect();
+            observed = output.srcObject;
+            observedSource = observed ? sourceContext.createMediaStreamSource(observed) : undefined;
+            observedSource?.connect(analyser);
+          }
+
           analyser.getFloatTimeDomainData(values);
 
           return {
@@ -138,6 +154,12 @@ test('the media-element profile decodes one incoming track through its shared ou
             outputAttached: !!output.srcObject,
           };
         },
+        interrupt: () => {
+          client.callVisibilityChanged(true);
+          sender.getSenders()[0].track!.stop();
+          client.contextOutput.audio.pause();
+        },
+        foreground: () => client.callVisibilityChanged(false),
         end: () => {
           Reflect.get(client, 'disposeMedia').call(client);
           sender.close();
@@ -178,6 +200,14 @@ test('the media-element profile decodes one incoming track through its shared ou
     expect(selectedRaw).toBe(0);
     expect(blocked).toBe(false);
     expect(rms).toBeGreaterThan(0.01);
+    await page.evaluate(() => Reflect.get(window, 'audioPlaybackProbe').interrupt());
+    await expect
+      .poll(() => page.evaluate(() => Reflect.get(window, 'audioPlaybackProbe').sample().rms))
+      .toBeLessThan(0.005);
+    await page.evaluate(() => Reflect.get(window, 'audioPlaybackProbe').foreground());
+    await expect
+      .poll(() => page.evaluate(() => Reflect.get(window, 'audioPlaybackProbe').sample().rms))
+      .toBeGreaterThan(0.01);
     await page.evaluate(() => Reflect.get(window, 'audioPlaybackProbe').end());
     await expect
       .poll(() => page.evaluate(() => Reflect.get(window, 'audioPlaybackProbe').sample().rms))

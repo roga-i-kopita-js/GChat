@@ -1,18 +1,27 @@
 /** Screen lifetime follows local call ownership, independently of route components. */
 export class CallScreenWakeLock {
-  private callId: string | null = null;
+  private owner: string | symbol | null = null;
   private sentinel: WakeLockSentinel | null = null;
   private generation = 0;
   private pending = false;
 
   constructor(private readonly warning: (unavailable: boolean) => void) {}
 
-  setCall(callId: string | null): void {
-    if (this.callId === callId) {
+  setCall(callId: string | null, preparation: symbol | null = null): void {
+    const owner = callId ?? preparation;
+
+    if (owner === this.owner) {
       return;
     }
 
-    this.callId = callId;
+    // Transfer both pending and granted requests from the gesture to its call.
+    if (callId && preparation && this.owner === preparation) {
+      this.owner = callId;
+
+      return;
+    }
+
+    this.owner = owner;
     this.release();
 
     if (typeof document === 'undefined') {
@@ -21,7 +30,7 @@ export class CallScreenWakeLock {
 
     document.removeEventListener('visibilitychange', this.visibility);
 
-    if (callId) {
+    if (owner) {
       document.addEventListener('visibilitychange', this.visibility);
       void this.acquire();
     }
@@ -57,7 +66,7 @@ export class CallScreenWakeLock {
   }
 
   private async acquire(): Promise<void> {
-    if (!this.callId || this.pending || this.sentinel || document.visibilityState !== 'visible') {
+    if (!this.owner || this.pending || this.sentinel || document.visibilityState !== 'visible') {
       return;
     }
 
@@ -89,7 +98,7 @@ export class CallScreenWakeLock {
         (): void => {
           if (this.sentinel === sentinel) {
             this.sentinel = null;
-            this.warning(!!this.callId && document.visibilityState === 'visible');
+            this.warning(!!this.owner && document.visibilityState === 'visible');
           }
         },
         { once: true },

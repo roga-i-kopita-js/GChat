@@ -179,7 +179,13 @@ export function CallCard(): JSX.Element | null {
       {!state.selected && call.state !== 'ringing' && call.state !== 'ended' && (
         <p className="call-hint">Разговор открыт на другом устройстве.</p>
       )}
-      {state.audioBlocked && (
+      {state.owner && state.selected && state.audioBlocked && call.state !== 'ringing' && (
+        <p role="alert">Не удалось включить звук собеседника.</p>
+      )}
+      {state.owner && state.selected && state.microphoneWarning && (
+        <p role="alert">Не удалось восстановить микрофон. {state.microphoneWarning}</p>
+      )}
+      {(state.audioBlocked || (state.owner && state.selected && state.microphoneWarning)) && (
         <button
           className="secondary"
           onClick={(): void => {
@@ -190,7 +196,7 @@ export function CallCard(): JSX.Element | null {
             })();
           }}
         >
-          <Volume2 size={18} /> Включить звук
+          <Volume2 size={18} /> {state.microphoneWarning ? 'Восстановить аудио' : 'Включить звук'}
         </button>
       )}
       {incoming && state.error && <p role="alert">{state.error}</p>}
