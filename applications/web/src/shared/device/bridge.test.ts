@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { WebPushRegistration } from '../web-push';
+
 const mock = vi.hoisted((): { cycle: string; plugin: ReturnType<typeof vi.fn> } => ({
   cycle: '00000000-0000-4000-8000-000000000001',
   plugin: vi.fn(),
@@ -26,6 +28,7 @@ const host: BrowserDeviceHost = {
   testMicrophone: async (): Promise<void> => {},
   testSound: async (): Promise<void> => {},
   setOutput: async (): Promise<void> => {},
+  pushRegistration: new WebPushRegistration(),
   pushOnline: (): boolean => false,
   push: async (): Promise<unknown> => ({}),
 };

@@ -9,6 +9,7 @@ import { nativeRuntime } from '../native/runtime';
 import { browserTransport } from '../runtime/transport';
 import { confirmRevocation } from '../session/browser-session';
 import { currentSession, identity, readSession, request, saveSession } from '../session/session';
+import { WebPushRegistration } from '../web-push';
 import {
   type CallOptions,
   CheckStatus,
@@ -172,7 +173,10 @@ export function createDevice<TOptions extends { fetch?: HttpRequest }, TClient>(
       }
     }
   };
-  const client: CallsClient = embedded ? new NativeCallsClient() : new GChatClient();
+  const pushRegistration = new WebPushRegistration();
+  const client: CallsClient = embedded
+    ? new NativeCallsClient()
+    : new GChatClient(pushRegistration);
   let http: TClient;
   const session = new DeviceSession<TClient>(
     (): TClient => http,
@@ -223,8 +227,9 @@ export function createDevice<TOptions extends { fetch?: HttpRequest }, TClient>(
       session.source.getSnapshot().status === 'authenticated' &&
       client.getSnapshot().owner &&
       client.getSnapshot().connection === 'online',
-    push: (type, payload): Promise<unknown> =>
-      client.webPush?.(type, payload) ?? Promise.reject(new DeviceError('UNSUPPORTED')),
+    pushRegistration,
+    push: (...command): Promise<unknown> =>
+      client.webPush?.(...command) ?? Promise.reject(new DeviceError('UNSUPPORTED')),
   });
   const observer = new DeviceObserver(bridge);
   const storage = new DeviceStorage(bridge, signal);

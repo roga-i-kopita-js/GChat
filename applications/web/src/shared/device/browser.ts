@@ -1,7 +1,13 @@
 import { z } from 'zod';
 
 import { pwaSupported, readyPwa } from '../pwa';
-import { matchesVapid, pushConfig, syncWebPush } from '../web-push';
+import {
+  matchesVapid,
+  pushConfig,
+  syncWebPush,
+  type WebPushCommand,
+  type WebPushRegistration,
+} from '../web-push';
 import { BrowserFiles } from './browser-files';
 import { type Block, DeviceChanges } from './changes';
 import {
@@ -20,7 +26,8 @@ export interface BrowserDeviceHost {
   testMicrophone(): Promise<void>;
   testSound(): Promise<void>;
   setOutput(id: string): Promise<void>;
-  push(type: 'device.web_push_config' | 'device.web_push', payload: object): Promise<unknown>;
+  pushRegistration: WebPushRegistration;
+  push(...command: WebPushCommand): Promise<unknown>;
   pushOnline(): boolean;
 }
 
@@ -73,11 +80,15 @@ export class BrowserDevice {
     const focus = (): void =>
       this.changes.touch('microphone', 'camera', 'geolocation', 'audio', 'push', 'files');
 
+    const pushChanged = (): void => this.changes.touch('push');
+
+    host.pushRegistration.addEventListener('change', pushChanged);
     navigator.mediaDevices?.addEventListener('devicechange', changed);
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('pagehide', pagehide);
     window.addEventListener('focus', focus);
     this.cleanups.push(
+      (): void => host.pushRegistration.removeEventListener('change', pushChanged),
       (): void => navigator.mediaDevices?.removeEventListener('devicechange', changed),
       (): void => document.removeEventListener('visibilitychange', visibility),
       (): void => window.removeEventListener('pagehide', pagehide),
@@ -237,10 +248,15 @@ export class BrowserDevice {
       const { pushManager: registrationPushManager } = await readyPwa();
       const subscription = await registrationPushManager.getSubscription();
 
-      state.delivery =
-        subscription && matchesVapid(subscription, config.public_key) && permission === 'granted'
-          ? 'enabled'
-          : 'disabled';
+      if (
+        subscription &&
+        matchesVapid(subscription, config.public_key) &&
+        permission === 'granted'
+      ) {
+        const { endpoint } = subscription;
+
+        state.delivery = this.host.pushRegistration.delivery(endpoint);
+      }
     } catch {
       state.delivery = 'error';
     }

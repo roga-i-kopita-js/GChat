@@ -5,7 +5,7 @@ import { DeviceError } from '../device/contract';
 import { pwaSupported } from '../pwa';
 import { browserTransport } from '../runtime/transport';
 import { identity, logout, readSession } from '../session/session';
-import { pushConfig, syncWebPush } from '../web-push';
+import { pushConfig, syncWebPush, type WebPushCommand, WebPushRegistration } from '../web-push';
 import { audioError, AudioPreparation } from './audio-preparation';
 import { ContextOutput } from './context-output';
 import type { Call } from './protocol';
@@ -70,6 +70,8 @@ const stateSchema = z.object({
 });
 
 export class GChatClient {
+  constructor(private readonly pushRegistration = new WebPushRegistration()) {}
+
   readonly audioPreparation = new AudioPreparation(
     (): boolean =>
       this.state.owner &&
@@ -392,7 +394,7 @@ export class GChatClient {
     this.transport.activate();
   }
 
-  webPush(type: 'device.web_push_config' | 'device.web_push', payload: object): Promise<unknown> {
+  webPush(...[type, payload]: WebPushCommand): Promise<unknown> {
     if (
       !this.state.owner ||
       this.state.connection !== 'online' ||
@@ -404,7 +406,11 @@ export class GChatClient {
       );
     }
 
-    return this.transport.send(type, payload);
+    const send = (): Promise<unknown> => this.transport.send(type, payload);
+
+    return type === 'device.web_push'
+      ? this.pushRegistration.update(payload.subscription?.endpoint ?? null, send)
+      : send();
   }
 
   private async connect(): Promise<void> {
@@ -1606,6 +1612,7 @@ export class GChatClient {
 
   private stopConnection(): void {
     this.connectionGeneration++;
+    this.pushRegistration.reset();
     this.disposeMedia();
   }
 }

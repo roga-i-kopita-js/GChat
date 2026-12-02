@@ -6,6 +6,51 @@ export const pushConfig = z.object({ public_key: z.string().nullable() });
 
 const addressSchema = z.object({ endpoint: z.string(), p256dh: z.string(), auth: z.string() });
 
+export type WebPushCommand =
+  | ['device.web_push_config', Record<string, never>]
+  | ['device.web_push', { subscription: z.infer<typeof addressSchema> | null }];
+
+/** The acknowledgement belongs to one browser connection and one subscription. */
+export class WebPushRegistration extends EventTarget {
+  private attempt?: { endpoint: string | null; status: 'enabling' | 'enabled' | 'error' };
+
+  delivery(endpoint: string): 'disabled' | 'enabling' | 'enabled' | 'error' {
+    return this.attempt?.endpoint === endpoint ? this.attempt.status : 'disabled';
+  }
+
+  reset(): void {
+    this.attempt = undefined;
+    this.dispatchEvent(new Event('change'));
+  }
+
+  async update(endpoint: string | null, send: () => Promise<unknown>): Promise<unknown> {
+    const attempt = { endpoint, status: 'enabling' as const };
+
+    this.attempt = attempt;
+    this.dispatchEvent(new Event('change'));
+
+    try {
+      const result = await send();
+
+      if (this.attempt === attempt) {
+        this.attempt.status = 'enabled';
+      }
+
+      return result;
+    } catch (error) {
+      if (this.attempt === attempt) {
+        this.attempt.status = 'error';
+      }
+
+      throw error;
+    } finally {
+      if (this.attempt === attempt) {
+        this.dispatchEvent(new Event('change'));
+      }
+    }
+  }
+}
+
 export function vapidKey(value: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), (char): number =>
     char.charCodeAt(0),
